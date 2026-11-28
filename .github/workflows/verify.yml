@@ -6,7 +6,7 @@ concurrency:
 
 on:
   push:
-    branches: [main, staging, plugin-runtime-quickjs]
+    branches: [main, staging, plugin-runtime-quickjs, security/nextjs-16-4-5]
   pull_request:
     branches: [main, staging]
   workflow_dispatch:
