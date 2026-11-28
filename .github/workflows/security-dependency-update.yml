@@ -45,9 +45,6 @@ jobs:
       - name: Production build
         run: bun run build
 
-      - name: Dependency security audit (must pass)
-        run: bun audit
-
       - name: Commit regenerated Bun lockfile
         run: |
           if ! git diff --quiet -- bun.lock; then
@@ -59,3 +56,6 @@ jobs:
           else
             echo "bun.lock is already up to date."
           fi
+
+      - name: Dependency security audit (must pass)
+        run: bun audit
