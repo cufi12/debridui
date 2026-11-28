@@ -131,7 +131,7 @@ def start_background_refreshers():
         ("vavoo-refresh", services.loop_m3u8),
         ("epg-refresh", services.loop_epg),
     ):
-        process = multiprocessing.Process(name=name, target=target, daemon=True)
+        process = multiprocessing.Process(name=name, target=target)
         process.start()
 
 
