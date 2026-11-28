@@ -31,10 +31,7 @@ jobs:
         run: bun install
 
       - name: Apply compatible security fixes
-        run: bun audit fix
-
-      - name: Dependency security audit
-        run: bun audit
+        run: bun audit fix || true
 
       - name: Typecheck and lint
         run: bun run verify
@@ -47,6 +44,9 @@ jobs:
 
       - name: Production build
         run: bun run build
+
+      - name: Dependency security audit (must pass)
+        run: bun audit
 
       - name: Commit regenerated Bun lockfile
         run: |
