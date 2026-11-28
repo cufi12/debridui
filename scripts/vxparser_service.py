@@ -60,10 +60,14 @@ import utils.video as video
 video.server_ip = "127.0.0.1"
 video.port = int(common.get_setting("server_port"))
 
-# Upstream api.py has its legacy service launcher commented out. Start only
-# VAVOO LiveTV list refresh and EPG refresh here; no external API process and
-# no unrelated VOD/site scraping are needed for DebridUI's IPTV integration.
+# Import the upstream API module first. Its import order loads xstream, then
+# services, and establishes services.jobs before xstream reads it. Importing
+# services directly triggers an upstream circular-import failure.
+import api
 import services
+
+# The upstream API's legacy service launcher is commented out. Start only
+# VAVOO LiveTV list refresh and EPG refresh; no unrelated VOD/site scraping.
 
 background = [
     Process(target=services.loop_m3u8, name="vxparser-vavoo-m3u-refresh"),
