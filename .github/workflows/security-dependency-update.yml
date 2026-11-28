@@ -30,8 +30,10 @@ jobs:
       - name: Install and regenerate lockfile
         run: bun install
 
+      - name: Apply compatible security fixes
+        run: bun audit fix
+
       - name: Dependency security audit
-        continue-on-error: true
         run: bun audit
 
       - name: Typecheck and lint
