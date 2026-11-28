@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { SectionDivider } from "@/components/layout/section-divider";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,6 +13,9 @@ const STORAGE_KEY = "debridui-iptv-config";
 type IPTVSettings = {
     playlistUrl?: string;
     epgUrl?: string;
+    vxparserUrl?: string;
+    vxparserUsername?: string;
+    vxparserPassword?: string;
     playerMode?: "auto" | "native" | "external";
     externalPlayer?: "vlc" | "mx" | "just" | "kodi";
     autoplay?: boolean;
@@ -21,6 +25,7 @@ type IPTVSettings = {
 export function IPTVSettingsSection() {
     const [settings, setSettings] = useState<IPTVSettings>({});
     const [ready, setReady] = useState(false);
+    const [vxparserMessage, setVxparserMessage] = useState("");
 
     useEffect(() => {
         try {
@@ -45,6 +50,49 @@ export function IPTVSettingsSection() {
             <p className="text-sm text-muted-foreground">
                 Playlist, EPG und Wiedergabeoptionen. Die Zugangsdaten werden lokal in diesem Browser gespeichert.
             </p>
+            <div className="space-y-3 rounded-sm border border-border/50 p-3">
+                <div className="space-y-1">
+                    <Label>VXParser – VAVOO Live TV</Label>
+                    <p className="text-xs text-muted-foreground">
+                        Verbinde deinen laufenden VXParser über die Xtream-Schnittstelle. Die Zugangsdaten bleiben lokal in diesem Browser.
+                    </p>
+                </div>
+                <div className="space-y-1.5">
+                    <Label htmlFor="vxparser-url">VXParser-Serveradresse</Label>
+                    <Input id="vxparser-url" type="url" placeholder="https://dein-vxparser-server.example" value={settings.vxparserUrl || ""} disabled={!ready} onChange={(event) => update({ vxparserUrl: event.target.value })} />
+                </div>
+                <div className="space-y-1.5">
+                    <Label htmlFor="vxparser-username">Xtream-Benutzername</Label>
+                    <Input id="vxparser-username" autoComplete="username" value={settings.vxparserUsername || ""} disabled={!ready} onChange={(event) => update({ vxparserUsername: event.target.value })} />
+                </div>
+                <div className="space-y-1.5">
+                    <Label htmlFor="vxparser-password">Xtream-Passwort</Label>
+                    <Input id="vxparser-password" type="password" autoComplete="current-password" value={settings.vxparserPassword || ""} disabled={!ready} onChange={(event) => update({ vxparserPassword: event.target.value })} />
+                </div>
+                <Button type="button" className="w-full" disabled={!ready || !settings.vxparserUrl?.trim() || !settings.vxparserUsername?.trim() || !settings.vxparserPassword} onClick={() => {
+                    try {
+                        const base = new URL(settings.vxparserUrl!.trim());
+                        if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error("Bitte eine HTTP- oder HTTPS-Adresse verwenden.");
+                        base.pathname = base.pathname.replace(/\/$/, "") + "/get.php";
+                        base.search = "";
+                        base.searchParams.set("username", settings.vxparserUsername!.trim());
+                        base.searchParams.set("password", settings.vxparserPassword!);
+                        base.searchParams.set("type", "m3u_plus");
+                        base.searchParams.set("output", "m3u8");
+                        const playlistUrl = base.toString();
+                        const epg = new URL(playlistUrl);
+                        epg.pathname = epg.pathname.replace(/get\.php$/i, "xmltv.php");
+                        epg.search = "";
+                        epg.searchParams.set("username", settings.vxparserUsername!.trim());
+                        epg.searchParams.set("password", settings.vxparserPassword!);
+                        update({ playlistUrl, epgUrl: epg.toString() });
+                        setVxparserMessage("VXParser-Verbindung gespeichert. Öffne IPTV und lade die Senderliste.");
+                    } catch (error) {
+                        setVxparserMessage(error instanceof Error ? error.message : "VXParser-Adresse ist ungültig.");
+                    }
+                }}>VXParser verbinden</Button>
+                {vxparserMessage && <p className="text-xs text-muted-foreground" role="status">{vxparserMessage}</p>}
+            </div>
             <div className="space-y-1.5">
                 <Label htmlFor="iptv-playlist-url">M3U-Playlist-URL</Label>
                 <Input
