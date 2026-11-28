@@ -2,6 +2,7 @@
 import os
 import sys
 from pathlib import Path
+from multiprocessing import Process
 
 import vxparser
 
@@ -43,10 +44,13 @@ common.set_setting("init", "1")
 common.set_setting("lang", "1")
 common.set_setting("server_host", "127.0.0.1")
 common.set_setting("server_port", str(int(os.getenv("VX_PARSER_PORT", "8080"))))
-common.set_setting("server_service", "0")
-common.set_setting("m3u8_service", "0")
+# Keep upstream background refresh services enabled. Their defaults are five
+# days, but the initial timestamp is zero, so they perform the first refresh
+# immediately after startup and then repeat on the configured interval.
+common.set_setting("m3u8_service", "1")
+common.set_setting("epg_service", "1")
 common.set_setting("vod_service", "0")
-common.set_setting("epg_service", "0")
+common.set_setting("server_service", "0")
 common.set_setting("serienstream_username", "")
 common.set_setting("serienstream_password", "")
 
@@ -56,6 +60,30 @@ import utils.video as video
 video.server_ip = "127.0.0.1"
 video.port = int(common.get_setting("server_port"))
 
+# Upstream api.py has its legacy service launcher commented out. Start only
+# VAVOO LiveTV list refresh and EPG refresh here; no external API process and
+# no unrelated VOD/site scraping are needed for DebridUI's IPTV integration.
+import services
+
+background = [
+    Process(target=services.loop_m3u8, name="vxparser-vavoo-m3u-refresh"),
+    Process(target=services.loop_epg, name="vxparser-epg-refresh"),
+]
+for process in background:
+    process.start()
+    print(f"[vxparser] Started {process.name} (pid={process.pid})", flush=True)
+
 import uvicorn
-print(f"[vxparser] Starting FastAPI bridge on 127.0.0.1:{common.get_setting('server_port')}", flush=True)
-uvicorn.run("vxparser_bridge:app", host="127.0.0.1", port=int(common.get_setting("server_port")), log_level="info", reload=False)
+port = int(common.get_setting("server_port"))
+print(f"[vxparser] Starting FastAPI bridge on 127.0.0.1:{port}", flush=True)
+try:
+    uvicorn.run("vxparser_bridge:app", host="127.0.0.1", port=port, log_level="info", reload=False)
+finally:
+    for process in background:
+        if process.is_alive():
+            process.terminate()
+        process.join(timeout=5)
+        if process.is_alive():
+            process.kill()
+            process.join(timeout=2)
+    print("[vxparser] Background refresh processes stopped", flush=True)
