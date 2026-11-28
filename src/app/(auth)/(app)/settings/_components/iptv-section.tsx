@@ -54,20 +54,41 @@ export function IPTVSettingsSection() {
                 <div className="space-y-1">
                     <Label>VXParser – VAVOO Live TV</Label>
                     <p className="text-xs text-muted-foreground">
-                        Verbinde deinen laufenden VXParser über die Xtream-Schnittstelle. Die Zugangsdaten bleiben lokal in diesem Browser.
+                        Verbinde deinen laufenden VXParser über die Xtream-Schnittstelle. Die Zugangsdaten bleiben lokal
+                        in diesem Browser.
                     </p>
                 </div>
                 <div className="space-y-1.5">
                     <Label htmlFor="vxparser-url">VXParser-Serveradresse</Label>
-                    <Input id="vxparser-url" type="url" placeholder="https://dein-vxparser-server.example" value={settings.vxparserUrl || ""} disabled={!ready} onChange={(event) => update({ vxparserUrl: event.target.value })} />
+                    <Input
+                        id="vxparser-url"
+                        type="url"
+                        placeholder="https://dein-vxparser-server.example"
+                        value={settings.vxparserUrl || ""}
+                        disabled={!ready}
+                        onChange={(event) => update({ vxparserUrl: event.target.value })}
+                    />
                 </div>
                 <div className="space-y-1.5">
                     <Label htmlFor="vxparser-username">Xtream-Benutzername</Label>
-                    <Input id="vxparser-username" autoComplete="username" value={settings.vxparserUsername || ""} disabled={!ready} onChange={(event) => update({ vxparserUsername: event.target.value })} />
+                    <Input
+                        id="vxparser-username"
+                        autoComplete="username"
+                        value={settings.vxparserUsername || ""}
+                        disabled={!ready}
+                        onChange={(event) => update({ vxparserUsername: event.target.value })}
+                    />
                 </div>
                 <div className="space-y-1.5">
                     <Label htmlFor="vxparser-password">Xtream-Passwort</Label>
-                    <Input id="vxparser-password" type="password" autoComplete="current-password" value={settings.vxparserPassword || ""} disabled={!ready} onChange={(event) => update({ vxparserPassword: event.target.value })} />
+                    <Input
+                        id="vxparser-password"
+                        type="password"
+                        autoComplete="current-password"
+                        value={settings.vxparserPassword || ""}
+                        disabled={!ready}
+                        onChange={(event) => update({ vxparserPassword: event.target.value })}
+                    />
                 </div>
                 <Button
                     type="button"
@@ -97,9 +118,7 @@ export function IPTVSettingsSection() {
                             epg.searchParams.set("username", settings.vxparserUsername!.trim());
                             epg.searchParams.set("password", settings.vxparserPassword!);
                             update({ playlistUrl, epgUrl: epg.toString() });
-                            setVxparserMessage(
-                                "VXParser-Verbindung gespeichert. Öffne IPTV und lade die Senderliste."
-                            );
+                            setVxparserMessage("VXParser-Verbindung gespeichert. Öffne IPTV und lade die Senderliste.");
                         } catch (error) {
                             setVxparserMessage(
                                 error instanceof Error ? error.message : "VXParser-Adresse ist ungültig."
