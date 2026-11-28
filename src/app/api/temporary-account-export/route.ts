@@ -15,6 +15,8 @@ const TABLES = [
     "user_settings",
     "playback_history",
     "search_history",
+    "session",
+    "verification",
 ] as const;
 
 const quoteIdentifier = (value: string) => `"${value.replaceAll('"', '""')}"`;
@@ -38,7 +40,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Migration source or target unavailable" }, { status: 503 });
     }
 
-    const source = postgres(sourceUrl, { prepare: false, max: 1, connect_timeout: 10 });
+    const source = postgres(sourceUrl, { prepare: false, max: 1, connect_timeout: 10, ssl: "require" });
     const target = postgres(targetUrl, { prepare: false, max: 1, connect_timeout: 10 });
 
     try {
