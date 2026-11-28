@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
 import { SectionDivider } from "@/components/layout/section-divider";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -69,29 +69,50 @@ export function IPTVSettingsSection() {
                     <Label htmlFor="vxparser-password">Xtream-Passwort</Label>
                     <Input id="vxparser-password" type="password" autoComplete="current-password" value={settings.vxparserPassword || ""} disabled={!ready} onChange={(event) => update({ vxparserPassword: event.target.value })} />
                 </div>
-                <Button type="button" className="w-full" disabled={!ready || !settings.vxparserUrl?.trim() || !settings.vxparserUsername?.trim() || !settings.vxparserPassword} onClick={() => {
-                    try {
-                        const base = new URL(settings.vxparserUrl!.trim());
-                        if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error("Bitte eine HTTP- oder HTTPS-Adresse verwenden.");
-                        base.pathname = base.pathname.replace(/\/$/, "") + "/get.php";
-                        base.search = "";
-                        base.searchParams.set("username", settings.vxparserUsername!.trim());
-                        base.searchParams.set("password", settings.vxparserPassword!);
-                        base.searchParams.set("type", "m3u_plus");
-                        base.searchParams.set("output", "m3u8");
-                        const playlistUrl = base.toString();
-                        const epg = new URL(playlistUrl);
-                        epg.pathname = epg.pathname.replace(/get\.php$/i, "xmltv.php");
-                        epg.search = "";
-                        epg.searchParams.set("username", settings.vxparserUsername!.trim());
-                        epg.searchParams.set("password", settings.vxparserPassword!);
-                        update({ playlistUrl, epgUrl: epg.toString() });
-                        setVxparserMessage("VXParser-Verbindung gespeichert. Öffne IPTV und lade die Senderliste.");
-                    } catch (error) {
-                        setVxparserMessage(error instanceof Error ? error.message : "VXParser-Adresse ist ungültig.");
+                <Button
+                    type="button"
+                    className="w-full"
+                    disabled={
+                        !ready ||
+                        !settings.vxparserUrl?.trim() ||
+                        !settings.vxparserUsername?.trim() ||
+                        !settings.vxparserPassword
                     }
-                }}>VXParser verbinden</Button>
-                {vxparserMessage && <p className="text-xs text-muted-foreground" role="status">{vxparserMessage}</p>}
+                    onClick={() => {
+                        try {
+                            const base = new URL(settings.vxparserUrl!.trim());
+                            if (base.protocol !== "http:" && base.protocol !== "https:") {
+                                throw new Error("Bitte eine HTTP- oder HTTPS-Adresse verwenden.");
+                            }
+                            base.pathname = `${base.pathname.replace(/\/$/, "")}/get.php`;
+                            base.search = "";
+                            base.searchParams.set("username", settings.vxparserUsername!.trim());
+                            base.searchParams.set("password", settings.vxparserPassword!);
+                            base.searchParams.set("type", "m3u_plus");
+                            base.searchParams.set("output", "m3u8");
+                            const playlistUrl = base.toString();
+                            const epg = new URL(playlistUrl);
+                            epg.pathname = epg.pathname.replace(/get\.php$/i, "xmltv.php");
+                            epg.search = "";
+                            epg.searchParams.set("username", settings.vxparserUsername!.trim());
+                            epg.searchParams.set("password", settings.vxparserPassword!);
+                            update({ playlistUrl, epgUrl: epg.toString() });
+                            setVxparserMessage(
+                                "VXParser-Verbindung gespeichert. Öffne IPTV und lade die Senderliste."
+                            );
+                        } catch (error) {
+                            setVxparserMessage(
+                                error instanceof Error ? error.message : "VXParser-Adresse ist ungültig."
+                            );
+                        }
+                    }}>
+                    VXParser verbinden
+                </Button>
+                {vxparserMessage && (
+                    <p className="text-xs text-muted-foreground" role="status">
+                        {vxparserMessage}
+                    </p>
+                )}
             </div>
             <div className="space-y-1.5">
                 <Label htmlFor="iptv-playlist-url">M3U-Playlist-URL</Label>
