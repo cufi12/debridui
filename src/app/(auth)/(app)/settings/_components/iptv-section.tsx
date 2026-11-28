@@ -89,7 +89,7 @@ export function IPTVSettingsSection() {
                             base.searchParams.set("username", settings.vxparserUsername!.trim());
                             base.searchParams.set("password", settings.vxparserPassword!);
                             base.searchParams.set("type", "m3u_plus");
-                            base.searchParams.set("output", "m3u8");
+                            base.searchParams.set("output", "hls");
                             const playlistUrl = base.toString();
                             const epg = new URL(playlistUrl);
                             epg.pathname = epg.pathname.replace(/get\.php$/i, "xmltv.php");
