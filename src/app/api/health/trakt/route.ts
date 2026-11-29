@@ -38,9 +38,6 @@ export async function GET() {
             { status: response.ok ? 200 : 502 }
         );
     } catch {
-        return NextResponse.json(
-            { configured: true, authorized: false, reason: "network_error" },
-            { status: 502 }
-        );
+        return NextResponse.json({ configured: true, authorized: false, reason: "network_error" }, { status: 502 });
     }
 }
