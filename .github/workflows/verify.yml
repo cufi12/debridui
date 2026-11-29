@@ -6,9 +6,9 @@ concurrency:
 
 on:
   push:
-    branches: [main, staging, plugin-runtime-quickjs, security/nextjs-16-4-5]
+    branches: [main, staging, plugin-runtime-quickjs, feature/vxparser-neon-persistence, fix/vxparser-refresh-completion-status, integration/vxparser-mainline]
   pull_request:
-    branches: [main, staging]
+    branches: [main, staging, feature/vxparser-m3u-builder, feature/vxparser-neon-persistence]
   workflow_dispatch:
 
 # Verification needs to publish the required "verify" commit status after all
@@ -20,7 +20,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -36,11 +36,18 @@ jobs:
       - name: Typecheck and lint
         run: bun run verify
 
+      - name: Validate VxParser supervisor and bridge syntax
+        run: python3 -m py_compile scripts/run-services.py scripts/vxparser_service.py scripts/vxparser_bridge.py
+
       - name: Test provider IPv4 SSRF protections
         run: bun scripts/provider-ipv4-ssrf-test.ts
 
       - name: Smoke-test QuickJS provider runtime
         run: bun scripts/provider-runtime-smoke.ts
+
+      # Build the combined image without publishing it or deploying it.
+      - name: Build DebridUI + VxParser Docker image
+        run: docker build --tag debridui-vxparser-test:${GITHUB_SHA} .
 
       # The repository ruleset currently expects a classic commit status named
       # "verify". Publish it only after every verification step has succeeded.

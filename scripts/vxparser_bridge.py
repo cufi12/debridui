@@ -1,0 +1,308 @@
+"""Small loopback management extension for upstream VxParser."""
+from fastapi import Body, HTTPException
+from api import app
+import utils.common as common
+import asyncio
+import services
+import threading
+import time
+import sqlite3
+from urllib.parse import urlsplit
+import api
+
+PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
+
+_refresh_lock = threading.Lock()
+_refresh_runs = {}
+_refresh_tasks = {}
+
+
+def _set_refresh_result(run_id, status, error=None):
+    _refresh_runs[run_id] = {"status": status, "error": error}
+    while len(_refresh_runs) > 50:
+        _refresh_runs.pop(next(iter(_refresh_runs)))
+
+
+async def _wait_for_process(process, label, deadline):
+    """Wait within the shared refresh budget, then stop an overdue child process."""
+    await asyncio.to_thread(process.join, max(0, deadline - time.monotonic()))
+    if process.is_alive():
+        process.terminate()
+        await asyncio.to_thread(process.join, 10)
+        if process.is_alive():
+            process.kill()
+            await asyncio.to_thread(process.join, 5)
+        raise TimeoutError(f"VxParser {label} exceeded the 20-minute total refresh limit")
+    if process.exitcode != 0:
+        raise RuntimeError(f"VxParser {label} exited with code {process.exitcode}")
+
+
+async def _run_refresh_pipeline(run_id):
+    """Run channel DB fill, then playlist generation, never concurrently."""
+    try:
+        # Process creation stays on the FastAPI event-loop thread; only joins
+        # run in a helper thread, avoiding multiprocessing fork-from-thread hazards.
+        deadline = time.monotonic() + 20 * 60
+        services.handler("db_start")
+        db_process = services.proc.get("db_p")
+        if db_process is None:
+            raise RuntimeError("VxParser did not create the database refresh process")
+        await _wait_for_process(db_process, "database refresh", deadline)
+
+        # sky_m3u8 reads and updates the same channel SQLite database as
+        # sky_dbfill, so it must only start after the DB fill has completed.
+        services.handler("m3u8_start")
+        playlist_process = services.proc.get("m3u8_p")
+        if playlist_process is None:
+            raise RuntimeError("VxParser did not create the playlist process")
+        await _wait_for_process(playlist_process, "playlist generation", deadline)
+
+        # Test the actual Vavoo resolver after the channel database and M3U
+        # have been populated. Log only channel IDs and destination hostnames.
+        await _diagnose_live_sources()
+
+        await asyncio.to_thread(_diagnose_live_api)
+
+        _set_refresh_result(run_id, "succeeded")
+        print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
+    except asyncio.CancelledError:
+        _set_refresh_result(run_id, "failed", "Refresh worker was cancelled")
+        raise
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        _set_refresh_result(run_id, "failed", error)
+        print(f"[vxparser] Sequential refresh failed: {error}", flush=True)
+    finally:
+        _refresh_lock.release()
+
+
+async def _diagnose_live_sources():
+    try:
+        connection = sqlite3.connect(common.db1, timeout=5)
+        connection.row_factory = sqlite3.Row
+        rows = connection.execute(
+            "SELECT id FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id LIMIT 3"
+        ).fetchall()
+        connection.close()
+        print(f"[STREAM] post-refresh check found {len(rows)} HLS channel(s)", flush=True)
+        for row in rows:
+            try:
+                # Invoke the actual FastAPI live endpoint function on the
+                # server thread so its SQLite connection remains thread-safe.
+                link = await api.live("debridui", "pass", str(row["id"]), "m3u8")
+                host = urlsplit(link).hostname if link else None
+                scheme = urlsplit(link).scheme if link else None
+                print(
+                    f"[STREAM] live endpoint id={row['id']} resolved={bool(link)} "
+                    f"scheme={scheme or 'none'} host={host or 'none'} "
+                    f"has_user_agent_directive={bool(link and '|User-Agent=' in link)}",
+                    flush=True,
+                )
+                import requests
+                def _request_local_live():
+                    with requests.get(
+                        f"http://127.0.0.1:8080/live/debridui/pass/{int(row['id'])}.m3u8",
+                        allow_redirects=False,
+                        stream=True,
+                        timeout=(5, 20),
+                    ) as local_live:
+                        local_location = local_live.headers.get("location", "")
+                        local_host = urlsplit(local_location).hostname if local_location else None
+                        return local_live.status_code, local_host, "|User-Agent=" in local_location
+                try:
+                    local_status, local_host, has_user_agent_directive = await asyncio.to_thread(_request_local_live)
+                    print(
+                        f"[STREAM] local live route id={row['id']} status={local_status} "
+                        f"target_host={local_host or 'none'} "
+                        f"has_user_agent_directive={has_user_agent_directive}",
+                        flush=True,
+                    )
+                except Exception as local_error:
+                    print(
+                        f"[STREAM] local live route id={row['id']} failed "
+                        f"error={type(local_error).__name__}: {local_error}",
+                        flush=True,
+                    )
+                if link and scheme in ("http", "https"):
+                    # Probe only the first kilobyte of the resolved HLS source.
+                    # This verifies upstream delivery without logging signed URLs
+                    # or downloading an entire live stream.
+                    import requests
+                    probe_url = link.split("|", 1)[0]
+                    try:
+                        with requests.get(
+                            probe_url,
+                            headers={"Range": "bytes=0-1023", "User-Agent": "Mozilla/5.0"},
+                            stream=True,
+                            timeout=(5, 15),
+                        ) as response:
+                            manifest = response.content[:8192]
+                            probe_host = urlsplit(response.url).hostname or "unknown"
+                            is_hls = manifest.lstrip().startswith(b"#EXTM3U")
+                            print(
+                                f"[STREAM] source probe id={row['id']} status={response.status_code} "
+                                f"host={probe_host} content_type={response.headers.get('content-type', 'unknown')} "
+                                f"bytes={len(manifest)} hls={is_hls}",
+                                flush=True,
+                            )
+                            if is_hls:
+                                from urllib.parse import urljoin
+                                segment_ref = next(
+                                    (line.strip() for line in manifest.decode("utf-8", "replace").splitlines()
+                                     if line.strip() and not line.lstrip().startswith("#")),
+                                    None,
+                                )
+                                if segment_ref:
+                                    segment_url = urljoin(response.url, segment_ref)
+                                    with requests.get(
+                                        segment_url,
+                                        headers={"Range": "bytes=0-1023", "User-Agent": "Mozilla/5.0"},
+                                        stream=True,
+                                        timeout=(5, 15),
+                                    ) as segment:
+                                        segment_chunk = next(segment.iter_content(chunk_size=1024), b"")
+                                        print(
+                                            f"[STREAM] segment probe id={row['id']} status={segment.status_code} "
+                                            f"host={urlsplit(segment.url).hostname or 'unknown'} "
+                                            f"content_type={segment.headers.get('content-type', 'unknown')} "
+                                            f"bytes={len(segment_chunk)}",
+                                            flush=True,
+                                        )
+                                else:
+                                    print(f"[STREAM] segment probe id={row['id']} no media URI in manifest", flush=True)
+                    except Exception as probe_error:
+                        print(
+                            f"[STREAM] source probe id={row['id']} failed "
+                            f"error={type(probe_error).__name__}: {probe_error}",
+                            flush=True,
+                        )
+            except Exception as exc:
+                print(f"[STREAM] live endpoint id={row['id']} failed error={type(exc).__name__}: {exc}", flush=True)
+    except Exception as exc:
+        print(f"[STREAM] post-refresh check unavailable error={type(exc).__name__}: {exc}", flush=True)
+
+
+def _diagnose_live_api():
+    """Verify the compact Xtream live-stream API used by DebridUI."""
+    import requests
+    base = "http://127.0.0.1:8080/player_api.php?username=debridui&password=pass&action="
+    try:
+        streams_response = requests.get(base + "get_live_streams", timeout=(5, 20))
+        categories_response = requests.get(base + "get_live_categories", timeout=(5, 20))
+        streams = streams_response.json() if streams_response.ok else []
+        categories = categories_response.json() if categories_response.ok else []
+        stream_count = len(streams) if isinstance(streams, list) else 0
+        category_count = len(categories) if isinstance(categories, list) else 0
+        print(
+            f"[STREAM] live API probe streams_status={streams_response.status_code} "
+            f"categories_status={categories_response.status_code} "
+            f"live_channels={stream_count} categories={category_count}",
+            flush=True,
+        )
+        if streams_response.status_code != 200 or stream_count == 0:
+            print("[STREAM] live API probe returned no playable channels", flush=True)
+    except Exception as exc:
+        print(f"[STREAM] live API probe failed error={type(exc).__name__}: {exc}", flush=True)
+
+
+
+@app.on_event("startup")
+async def _restore_empty_channel_catalog():
+    # Render's free web service has an ephemeral filesystem. After a restart
+    # the upstream SQLite channel catalog may be empty, so rebuild it once.
+    try:
+        connection = sqlite3.connect(common.db1, timeout=5)
+        count = connection.execute(
+            "SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != ''"
+        ).fetchone()[0]
+        connection.close()
+    except Exception as exc:
+        print(f"[vxparser] Could not inspect live channel catalog: {type(exc).__name__}: {exc}", flush=True)
+        return
+    if count:
+        print(f"[vxparser] Live channel catalog already contains {count} HLS channels", flush=True)
+        return
+    if not _refresh_lock.acquire(blocking=False):
+        print("[vxparser] Initial channel catalog refresh skipped: another refresh is active", flush=True)
+        return
+    run_id = -1
+    _set_refresh_result(run_id, "running")
+    task = asyncio.create_task(_run_refresh_pipeline(run_id), name="vxparser-initial-channel-refresh")
+    _refresh_tasks[run_id] = task
+    task.add_done_callback(lambda _task: _refresh_tasks.pop(run_id, None))
+    print("[vxparser] Empty live catalog detected; initial channel refresh started", flush=True)
+
+
+@app.get("/debridui/health")
+async def debridui_health():
+    return {"ok": True, "service": "vxparser"}
+
+
+@app.get("/debridui/config")
+async def debridui_get_config():
+    cur = common.con0.cursor()
+    cur.execute('SELECT name, grp, value, info, "default", type, "values" FROM settings ORDER BY grp, name')
+    rows = cur.fetchall()
+    return {"settings": [{
+        "name": row["name"], "group": row["grp"], "value": row["value"],
+        "info": row["info"], "default": row["default"], "type": row["type"],
+        "values": row["values"],
+        "sensitive": any(word in row["name"].lower() for word in ("password", "token", "apikey", "api_key", "secret")),
+        "readOnly": row["name"] in PROTECTED_SETTINGS,
+    } for row in rows]}
+
+
+@app.put("/debridui/config")
+async def debridui_update_config(payload: dict = Body(...)):
+    updates = payload.get("settings")
+    if not isinstance(updates, dict) or len(updates) > 200:
+        raise HTTPException(status_code=400, detail="Ungültige Einstellungen.")
+    cur = common.con0.cursor()
+    cur.execute('SELECT name FROM settings')
+    allowed = {row["name"] for row in cur.fetchall()} - PROTECTED_SETTINGS
+    for name, value in updates.items():
+        if name not in allowed or not isinstance(value, (str, int, float, bool)):
+            raise HTTPException(status_code=400, detail="Unbekannte oder ungültige Einstellung: " + str(name))
+        if len(str(value)) > 4096:
+            raise HTTPException(status_code=400, detail="Einstellungswert ist zu lang.")
+    for name, value in updates.items():
+        common.set_setting(name, str(value))
+    return {"success": True, "updated": len(updates)}
+
+
+@app.get("/debridui/refresh/status")
+async def debridui_refresh_status(runId: int):
+    result = _refresh_runs.get(runId)
+    if result is None:
+        return {"success": True, "runId": runId, "status": "idle", "error": None}
+    return {"success": True, "runId": runId, **result}
+
+
+@app.post("/debridui/refresh")
+async def debridui_refresh(payload: dict = Body(...)):
+    run_id = payload.get("runId")
+    if type(run_id) is not int or run_id <= 0:
+        raise HTTPException(status_code=400, detail="Eine gültige Refresh-ID ist erforderlich.")
+    # A repeated request for the same Neon run must never start a second worker.
+    existing = _refresh_runs.get(run_id)
+    if existing is not None:
+        return {"success": True, "runId": run_id, **existing}
+    if not _refresh_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Ein VXParser-Refresh läuft bereits.")
+    db_process = services.proc.get("db_p")
+    playlist_process = services.proc.get("m3u8_p")
+    if (db_process and db_process.is_alive()) or (playlist_process and playlist_process.is_alive()):
+        _refresh_lock.release()
+        raise HTTPException(status_code=409, detail="Ein nicht verwalteter VXParser-Prozess läuft bereits.")
+    _set_refresh_result(run_id, "running")
+    try:
+        task = asyncio.create_task(_run_refresh_pipeline(run_id), name=f"vxparser-refresh-{run_id}")
+        _refresh_tasks[run_id] = task
+        task.add_done_callback(lambda _task: _refresh_tasks.pop(run_id, None))
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        _set_refresh_result(run_id, "failed", error)
+        _refresh_lock.release()
+        print(f"[vxparser] Could not start refresh worker: {error}", flush=True)
+        raise HTTPException(status_code=500, detail="Refresh worker could not be started.") from exc
+    return {"success": True, "runId": run_id, "status": "started"}

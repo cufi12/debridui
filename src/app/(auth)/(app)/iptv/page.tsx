@@ -18,21 +18,43 @@ const EPG_CACHE_TTL = 6 * 60 * 60 * 1000;
 type IPTVConfig = { playlistUrl?: string; epgUrl?: string };
 
 async function fetchIPTVText(url: string): Promise<string> {
-    const response = await fetch(url.startsWith("/") ? url : `/api/iptv/proxy?url=${encodeURIComponent(url)}`, {
-        method: "GET",
-        cache: "no-store",
-    });
-    if (!response.ok) {
-        let message = `IPTV-Abruf fehlgeschlagen (HTTP ${response.status}).`;
+    const isInternalVxParser = url === "/api/iptv/vxparser/playlist";
+    const attempts = isInternalVxParser ? 42 : 1;
+    let lastError: Error | null = null;
+
+    for (let attempt = 0; attempt < attempts; attempt++) {
+        let response: Response;
         try {
-            const data = (await response.json()) as { error?: string };
-            if (data.error) message = data.error;
-        } catch {
-            // Keep the HTTP status message when the response is not JSON.
+            const requestUrl = url.startsWith("/") ? url : "/api/iptv/proxy?url=" + encodeURIComponent(url);
+            response = await fetch(requestUrl, { method: "GET", cache: "no-store" });
+        } catch (cause) {
+            if (!isInternalVxParser || attempt === attempts - 1) throw cause;
+            lastError = cause instanceof Error ? cause : new Error("VXParser ist noch nicht erreichbar.");
+            await new Promise((resolve) => setTimeout(resolve, 5000));
+            continue;
         }
-        throw new Error(message);
+
+        if (!response.ok) {
+            let message = "IPTV-Abruf fehlgeschlagen (HTTP " + response.status + ").";
+            try {
+                const data = (await response.json()) as { error?: string };
+                if (data.error) message = data.error;
+            } catch {
+                // Keep the HTTP status message when the response is not JSON.
+            }
+            const error = new Error(message);
+            if (!isInternalVxParser || ![409, 502, 503].includes(response.status) || attempt === attempts - 1) {
+                throw error;
+            }
+            lastError = error;
+            await new Promise((resolve) => setTimeout(resolve, 5000));
+            continue;
+        }
+
+        return await response.text();
     }
-    return await response.text();
+
+    throw lastError ?? new Error("VXParser konnte nach dem Neustart nicht rechtzeitig geladen werden.");
 }
 
 function getNowNext(channel: IPTVChannel, programs: XMLTVProgram[]) {
@@ -67,16 +89,23 @@ export default function IPTVPage() {
     useEffect(() => {
         try {
             const config = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") as IPTVConfig;
-            const initialPlaylist = config.playlistUrl || "/api/iptv/playlist";
+            const legacyPlaylist = config.playlistUrl === "/api/iptv/playlist";
+            const initialPlaylist =
+                !config.playlistUrl || legacyPlaylist ? "/api/iptv/vxparser/playlist" : config.playlistUrl;
             setPlaylistUrl(initialPlaylist);
             setEpgUrl(config.epgUrl || "");
             autoLoadUrlRef.current = initialPlaylist;
+            if (legacyPlaylist || !config.playlistUrl) {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, playlistUrl: initialPlaylist }));
+            }
             const localCache = JSON.parse(localStorage.getItem(PLAYLIST_CACHE_KEY) || "null") as {
                 url?: string;
                 channels?: IPTVChannel[];
             } | null;
             if (
-                localCache?.url === config.playlistUrl &&
+                initialPlaylist !== "/api/iptv/vxparser/playlist" &&
+                !legacyPlaylist &&
+                localCache?.url === initialPlaylist &&
                 Array.isArray(localCache?.channels) &&
                 localCache.channels.length
             ) {
@@ -114,7 +143,14 @@ export default function IPTVPage() {
         ])
             .then(([idbCache, localCache]) => {
                 const cached = idbCache?.url === savedUrl ? idbCache : localCache;
-                if (cached?.url === savedUrl && Array.isArray(cached.channels) && cached.channels.length) {
+                // The internal VXParser playlist contains short-lived signed stream URLs.
+                // Always fetch a fresh copy instead of reusing stale browser-cached URLs.
+                if (
+                    savedUrl !== "/api/iptv/vxparser/playlist" &&
+                    cached?.url === savedUrl &&
+                    Array.isArray(cached.channels) &&
+                    cached.channels.length
+                ) {
                     if (!cancelled) setChannels(cached.channels);
                     return null;
                 }
@@ -170,18 +206,16 @@ export default function IPTVPage() {
     }, [channels, filter, favorites, channelSearch]);
     const groupedChannels = useMemo(() => {
         const labels = [
-            { name: "Albanien (AL)", terms: ["alban", "shqip", "albania"], codes: ["AL"] },
-            { name: "Deutschland (DE)", terms: ["german", "deutsch", "germany", "deu", "deutschland"], codes: ["DE"] },
-            { name: "Schweiz (CH)", terms: ["schweiz", "swiss", "suisse", "svizzera", "switzerland"], codes: ["CH"] },
-            { name: "Österreich (AT)", terms: ["austria", "österreich", "osterreich"], codes: ["AT"] },
-            { name: "Turkish", terms: ["turk", "türk", "turkiye", "türkiye"], codes: [] },
+            { name: "Albanisch", terms: ["alban", "shqip", "albania"], codes: ["AL"] },
+            { name: "German", terms: ["german", "deutsch", "germany", "deu", "deutschland"], codes: ["DE"] },
+            { name: "Schweiz", terms: ["schweiz", "swiss", "suisse", "svizzera", "switzerland"], codes: ["CH"] },
+            { name: "Türkisch", terms: ["turk", "türk", "turkiye", "türkiye"], codes: [] },
         ];
         const groups = new Map<string, IPTVChannel[]>();
         for (const label of labels) groups.set(label.name, []);
-        const other: IPTVChannel[] = [];
         for (const channel of visible) {
             const groupValue = (channel.group || "").trim().toLocaleUpperCase("de");
-            const groupCode = groupValue.match(/(?:^|[^A-Z0-9])(AL|DE|CH|AT)(?=$|[^A-Z0-9])/)?.[1];
+            const groupCode = groupValue.match(/(?:^|[^A-Z0-9])(AL|DE|CH)(?=$|[^A-Z0-9])/)?.[1];
             const searchable = [channel.group, channel.name, channel.tvgId || "", channel.countryCode || ""]
                 .join(" ")
                 .toLocaleLowerCase("de");
@@ -194,10 +228,14 @@ export default function IPTVPage() {
                         label.terms.some((term) => searchable.includes(term)) ||
                         (label.codes || []).some(hasCountryCode)
                 );
-            if (match) groups.get(match.name)?.push(channel);
-            else other.push(channel);
+            if (match) {
+                groups.get(match.name)?.push(channel);
+                continue;
+            }
+            const providerGroup = (channel.group || "").trim() || "Weitere Sender";
+            if (!groups.has(providerGroup)) groups.set(providerGroup, []);
+            groups.get(providerGroup)?.push(channel);
         }
-        if (other.length) groups.set("Weitere Sender", other);
         return Array.from(groups.entries()).filter(([, items]) => items.length > 0);
     }, [visible]);
 
@@ -207,7 +245,11 @@ export default function IPTVPage() {
     }
 
     async function loadPlaylist() {
-        if (!/^https?:\/\//i.test(playlistUrl.trim()) && playlistUrl.trim() !== "/api/iptv/playlist") {
+        if (
+            !/^https?:\/\//i.test(playlistUrl.trim()) &&
+            playlistUrl.trim() !== "/api/iptv/playlist" &&
+            playlistUrl.trim() !== "/api/iptv/vxparser/playlist"
+        ) {
             setError("Bitte eine gültige M3U-URL eingeben.");
             return;
         }
@@ -313,8 +355,8 @@ export default function IPTVPage() {
         <div className="mx-auto w-full max-w-6xl space-y-4 pb-16">
             <PageHeader icon={Tv} title="IPTV" description="Live-TV aus deiner M3U-Playlist" />
             <p className="text-xs text-muted-foreground">
-                Standardmässig werden frei verfügbare Länder-Playlists für Deutschland, Schweiz, Österreich,
-                Albanien/Kosovo und Türkei geladen. Eigene autorisierte M3U-Quellen kannst du weiterhin eintragen.
+                Standardmässig wird die lokale Vavoo-/VXParser-Playlist geladen. Die Sender und Provider-Gruppen stammen
+                aus deiner VXParser-Datenbank. Eigene autorisierte M3U-Quellen kannst du weiterhin eintragen.
             </p>
             {!channels.length && (
                 <section className="rounded-lg border border-border/60 p-4 space-y-3">
