@@ -9,11 +9,12 @@ PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
 
 _refresh_lock = threading.Lock()
 _refresh_state = "idle"
+_refresh_error = None
 
 
 def _run_refresh_pipeline():
     """Run channel DB fill, then playlist generation, never concurrently."""
-    global _refresh_state
+    global _refresh_state, _refresh_error
     try:
         services.handler("db_start")
         db_process = services.proc.get("db_p")
@@ -33,11 +34,13 @@ def _run_refresh_pipeline():
         if playlist_process.exitcode != 0:
             raise RuntimeError(f"VxParser playlist generation exited with code {playlist_process.exitcode}")
 
+        _refresh_error = None
         _refresh_state = "succeeded"
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
     except Exception as exc:
+        _refresh_error = f"{type(exc).__name__}: {exc}"
         _refresh_state = "failed"
-        print(f"[vxparser] Sequential refresh failed: {type(exc).__name__}: {exc}", flush=True)
+        print(f"[vxparser] Sequential refresh failed: {_refresh_error}", flush=True)
     finally:
         _refresh_lock.release()
 
@@ -79,23 +82,31 @@ async def debridui_update_config(payload: dict = Body(...)):
     return {"success": True, "updated": len(updates)}
 
 
+@app.get("/debridui/refresh/status")
+async def debridui_refresh_status():
+    return {"success": True, "status": _refresh_state, "error": _refresh_error}
+
+
 @app.post("/debridui/refresh")
 async def debridui_refresh():
-    global _refresh_state
+    global _refresh_state, _refresh_error
     if not _refresh_lock.acquire(blocking=False):
         return {"success": True, "status": "running"}
     db_process = services.proc.get("db_p")
     playlist_process = services.proc.get("m3u8_p")
     if (db_process and db_process.is_alive()) or (playlist_process and playlist_process.is_alive()):
+        _refresh_state = "running"
         _refresh_lock.release()
         return {"success": True, "status": "running"}
+    _refresh_error = None
     _refresh_state = "running"
     worker = threading.Thread(target=_run_refresh_pipeline, name="vxparser-sequential-refresh", daemon=True)
     try:
         worker.start()
     except Exception as exc:
         _refresh_state = "failed"
+        _refresh_error = f"{type(exc).__name__}: {exc}"
         _refresh_lock.release()
-        print(f"[vxparser] Could not start refresh worker: {type(exc).__name__}: {exc}", flush=True)
+        print(f"[vxparser] Could not start refresh worker: {_refresh_error}", flush=True)
         raise HTTPException(status_code=500, detail="Refresh worker could not be started.") from exc
     return {"success": True, "status": "started"}
