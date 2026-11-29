@@ -29,7 +29,9 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
     if (
         !["live", "movie", "series"].includes(upstreamPath[0]) ||
         upstreamPath.length !== 4 ||
-        !/\.m3u8$/i.test(upstreamPath[3])
+        upstreamPath[1] !== "debridui" ||
+        upstreamPath[2] !== "pass" ||
+        !/^[A-Za-z0-9_-]+\.m3u8$/i.test(upstreamPath[3])
     ) {
         return NextResponse.json({ error: "Nicht unterstützter Stream-Pfad." }, { status: 404 });
     }
