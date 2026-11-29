@@ -61,7 +61,7 @@ async def _run_refresh_pipeline(run_id):
         # have been populated. Log only channel IDs and destination hostnames.
         await _diagnose_live_sources()
 
-        await asyncio.to_thread(_diagnose_generated_playlist)
+        await asyncio.to_thread(_diagnose_live_api)
 
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
@@ -182,39 +182,28 @@ async def _diagnose_live_sources():
         print(f"[STREAM] post-refresh check unavailable error={type(exc).__name__}: {exc}", flush=True)
 
 
-def _diagnose_generated_playlist():
-    """Inspect the actual Xtream M3U output and verify proxy-rewrite coverage."""
-    import re
+def _diagnose_live_api():
+    """Verify the compact Xtream live-stream API used by DebridUI."""
     import requests
+    base = "http://127.0.0.1:8080/player_api.php?username=debridui&password=pass&action="
     try:
-        response = requests.get(
-            "http://127.0.0.1:8080/get.php?username=debridui&password=pass&type=m3u_plus&output=hls",
-            timeout=(5, 20),
-        )
-        body = response.text.lstrip("\ufeff").lstrip()
-        lines = [line.strip() for line in body.splitlines()]
-        extinf_count = sum(line.startswith("#EXTINF:") for line in lines)
-        urls = [line for line in lines if line.startswith(("http://", "https://"))]
-        private_origin = re.compile(
-            r"https?://(?:localhost|127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|"
-            r"192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?::8080)/",
-            re.IGNORECASE,
-        )
-        rewritable = sum(bool(private_origin.search(url)) for url in urls)
-        remaining_after_rewrite = sum(
-            bool(private_origin.search(private_origin.sub("https://example.invalid/api/stream/", url)))
-            for url in urls
-        )
+        streams_response = requests.get(base + "get_live_streams", timeout=(5, 20))
+        categories_response = requests.get(base + "get_live_categories", timeout=(5, 20))
+        streams = streams_response.json() if streams_response.ok else []
+        categories = categories_response.json() if categories_response.ok else []
+        stream_count = len(streams) if isinstance(streams, list) else 0
+        category_count = len(categories) if isinstance(categories, list) else 0
         print(
-            f"[STREAM] generated playlist probe status={response.status_code} "
-            f"extinf={extinf_count} stream_urls={len(urls)} "
-            f"rewritable_origins={rewritable} remaining_private_after_rewrite={remaining_after_rewrite}",
+            f"[STREAM] live API probe streams_status={streams_response.status_code} "
+            f"categories_status={categories_response.status_code} "
+            f"live_channels={stream_count} categories={category_count}",
             flush=True,
         )
-        if response.status_code != 200 or not body.startswith("#EXTM3U") or extinf_count == 0:
-            print("[STREAM] generated playlist validation failed", flush=True)
+        if streams_response.status_code != 200 or stream_count == 0:
+            print("[STREAM] live API probe returned no playable channels", flush=True)
     except Exception as exc:
-        print(f"[STREAM] generated playlist probe failed error={type(exc).__name__}: {exc}", flush=True)
+        print(f"[STREAM] live API probe failed error={type(exc).__name__}: {exc}", flush=True)
+
 
 
 @app.on_event("startup")
