@@ -8,13 +8,14 @@ from vxparser_compat import patch_vavoo_catalog
 class PatchVavooCatalogTests(unittest.TestCase):
     def test_patches_catalog_iteration_with_retry_and_validation(self):
         source = '''import requests, time, json
-def _getchannels(group, filter, cursor=0):
-    r = requests.post("https://vavoo.to/mediahubmx-catalog.json", data=json.dumps(_data), headers=_headers).json()
-    nextCursor = r.get("nextCursor")
-    items = r.get("items")
-    for item in items:
-        if filter !=0 and "LUXEMBOURG" in item["name"]: continue
-        channels.append(item)
+def sky_dbfill():
+    def _getchannels(group, filter, cursor=0):
+        r = requests.post("https://vavoo.to/mediahubmx-catalog.json", data=json.dumps(_data), headers=_headers).json()
+        nextCursor = r.get("nextCursor")
+        items = r.get("items")
+        for item in items:
+            if filter !=0 and "LUXEMBOURG" in item["name"]: continue
+            channels.append(item)
 '''
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "vavoo.py"
