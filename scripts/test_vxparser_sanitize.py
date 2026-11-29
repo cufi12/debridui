@@ -29,7 +29,9 @@ class SanitizeEmbeddedCredentialsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "common.py"
             path.write_text(
-                "settings = [('serienstream_username', 'Hidden', '', '', '', 'text', '')]\n",
+                "settings = [\\n"
+                "    ('serienstream_username', 'Hidden', '', '', '', 'text', ''),\\n"
+                "]\\n",
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(RuntimeError, "serienstream_password"):
