@@ -29,7 +29,21 @@ export async function GET(request: NextRequest) {
         const publicOrigin = process.env.RENDER_EXTERNAL_URL || request.nextUrl.origin;
         const prefix = new URL(`/api/iptv/vxparser/stream/${token}/`, publicOrigin).toString();
         const privateVxParserOrigin = /https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?::8080)\//gi;
+        const privateOriginCount = (source.match(privateVxParserOrigin) || []).length;
         const playlist = source.replace(privateVxParserOrigin, prefix);
+        const rewrittenCount = (playlist.match(/\/api\/iptv\/vxparser\/stream\//g) || []).length;
+        const remainingPrivateOrigins = (playlist.match(privateVxParserOrigin) || []).length;
+        console.info("[vxparser] Playlist proxy rewrite", {
+            privateOriginCount,
+            rewrittenCount,
+            remainingPrivateOrigins,
+        });
+        if (remainingPrivateOrigins > 0) {
+            return NextResponse.json(
+                { error: "VXParser hat lokale Stream-Adressen geliefert, die nicht sicher umgeschrieben werden konnten." },
+                { status: 502 }
+            );
+        }
 
         const lines = playlist.split(/\r?\n/);
         const extinfCount = lines.filter((line) => line.trimStart().startsWith("#EXTINF:")).length;
