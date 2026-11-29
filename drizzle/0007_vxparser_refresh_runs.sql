@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS vxparser_refresh_runs (
-    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id bigserial PRIMARY KEY,
     status text NOT NULL CHECK (status IN ('started', 'succeeded', 'failed')),
     source text NOT NULL CHECK (source IN ('admin', 'github_actions')),
     started_at timestamptz NOT NULL DEFAULT now(),
