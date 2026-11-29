@@ -25,12 +25,7 @@ async function hasAccess(request: Request): Promise<boolean> {
     return Boolean(session && isVxParserAdmin(session.user.email));
 }
 
-async function updateRun(
-    runId: number,
-    status: "succeeded" | "failed",
-    startedAt: Date,
-    errorCode?: string | null
-) {
+async function updateRun(runId: number, status: "succeeded" | "failed", startedAt: Date, errorCode?: string | null) {
     await db
         .update(vxparserRefreshRuns)
         .set({
@@ -135,11 +130,7 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: "Ungültige Refresh-ID." }, { status: 400 });
     }
 
-    const [run] = await db
-        .select()
-        .from(vxparserRefreshRuns)
-        .where(eq(vxparserRefreshRuns.id, runId))
-        .limit(1);
+    const [run] = await db.select().from(vxparserRefreshRuns).where(eq(vxparserRefreshRuns.id, runId)).limit(1);
     if (!run) return NextResponse.json({ error: "Refresh-Lauf nicht gefunden." }, { status: 404 });
     if (run.status !== "started") {
         return NextResponse.json(
