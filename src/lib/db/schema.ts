@@ -1,6 +1,6 @@
 import { relations } from "drizzle-orm";
 import {
-    bigint,
+    bigserial,
     boolean,
     index,
     integer,
@@ -146,7 +146,7 @@ export const searchHistory = pgTable(
 export const vxparserRefreshRuns = pgTable(
     "vxparser_refresh_runs",
     {
-        id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+        id: bigserial("id", { mode: "number" }).primaryKey(),
         status: text("status", { enum: ["started", "succeeded", "failed"] }).notNull(),
         source: text("source", { enum: ["admin", "github_actions"] }).notNull(),
         startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
