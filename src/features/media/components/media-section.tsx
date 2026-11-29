@@ -5,7 +5,7 @@ import Link from "next/link";
 import { memo } from "react";
 import { ScrollCarousel } from "@/components/scroll-carousel";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { MediaItem } from "@/lib/trakt";
+import { TraktError, type MediaItem } from "@/lib/trakt";
 import { cn } from "@/lib/utils";
 import { MediaCard } from "./media-card";
 
@@ -69,7 +69,13 @@ export const MediaSection = memo(function MediaSection({
                 </div>
                 <div className="flex items-center gap-2 text-xs sm:text-sm text-muted-foreground py-6 sm:py-8">
                     <AlertCircle className="size-3.5 sm:size-4" />
-                    <span>Failed to load content</span>
+                    <span>
+                        {error instanceof TraktError && error.status === 401
+                            ? "Trakt rejected the API key (401). Check NEXT_PUBLIC_TRAKT_CLIENT_ID."
+                            : error instanceof TraktError && error.status === 403
+                              ? "Trakt access is forbidden (403). Check the API client permissions or rate limit."
+                              : error?.message || "Failed to load content"}
+                    </span>
                 </div>
             </section>
         );

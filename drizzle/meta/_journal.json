@@ -50,6 +50,13 @@
       "when": 1795273440000,
       "tag": "0006_device_authorization",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795943717000,
+      "tag": "0007_vxparser_refresh_runs",
+      "breakpoints": true
     }
   ]
 }
