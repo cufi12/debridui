@@ -91,7 +91,7 @@ async def debridui_refresh_status():
 async def debridui_refresh():
     global _refresh_state, _refresh_error
     if not _refresh_lock.acquire(blocking=False):
-        return {"success": True, "status": "running"}
+        raise HTTPException(status_code=409, detail="Ein VXParser-Refresh läuft bereits.")
     db_process = services.proc.get("db_p")
     playlist_process = services.proc.get("m3u8_p")
     if (db_process and db_process.is_alive()) or (playlist_process and playlist_process.is_alive()):
