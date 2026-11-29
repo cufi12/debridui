@@ -247,7 +247,7 @@ function VXParserSettings() {
                     throw new Error("VXParser-Aktualisierung fehlgeschlagen. Details stehen im Server-Log.");
                 }
             }
-            setMessage("VXParser läuft noch. Der Abschlussstatus wird im Hintergrund weitergeführt.");
+            setMessage("Der Refresh läuft länger als erwartet und ist noch nicht als erfolgreich bestätigt. Bitte nicht erneut starten.");
         } catch (error) {
             setMessage(error instanceof Error ? error.message : "Aktualisierung fehlgeschlagen.");
         }
