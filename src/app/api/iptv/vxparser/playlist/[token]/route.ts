@@ -26,8 +26,12 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tok
                 { error: "Noch keine Senderdaten vorhanden. Bitte zuerst die VXParser-Senderdaten aktualisieren." },
                 { status: 409 }
             );
-        const prefix = new URL(`/api/iptv/vxparser/stream/${token}/`, request.nextUrl.origin).toString();
-        const playlist = source.replace(/https?:\/\/127\.0\.0\.1:8080\//g, prefix);
+        // Use Render's canonical public origin instead of an internal proxy/bind origin.
+        const publicOrigin = process.env.RENDER_EXTERNAL_URL || request.nextUrl.origin;
+        const prefix = new URL(`/api/iptv/vxparser/stream/${token}/`, publicOrigin).toString();
+        const playlist = source
+            .replaceAll("http://127.0.0.1:8080/", prefix)
+            .replaceAll("https://127.0.0.1:8080/", prefix);
         return new Response(playlist, {
             headers: {
                 "Content-Type": "audio/x-mpegurl; charset=utf-8",
