@@ -59,7 +59,7 @@ async def _run_refresh_pipeline(run_id):
 
         # Test the actual Vavoo resolver after the channel database and M3U
         # have been populated. Log only channel IDs and destination hostnames.
-        await asyncio.to_thread(_diagnose_live_sources)
+        _diagnose_live_sources()
 
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
