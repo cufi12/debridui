@@ -2,7 +2,7 @@
 import os
 import sys
 from pathlib import Path
-from multiprocessing import Process
+from vxparser_shutdown import stop_processes
 
 import vxparser
 
@@ -175,11 +175,13 @@ print(f"[vxparser] Starting FastAPI bridge on 127.0.0.1:{port}", flush=True)
 try:
     uvicorn.run("vxparser_bridge:app", host="127.0.0.1", port=port, log_level="info", reload=False)
 finally:
-    for process in background:
-        if process.is_alive():
-            process.terminate()
-        process.join(timeout=5)
-        if process.is_alive():
-            process.kill()
-            process.join(timeout=2)
-    print("[vxparser] Background refresh processes stopped", flush=True)
+    # VXParser owns child processes in services.proc and utils.xstream.jobs.
+    # Clean both registries; the old local "background" name was undefined.
+    _cleanup_errors = stop_processes(
+        [*services.proc.values(), *services.jobs]
+    )
+    if _cleanup_errors:
+        for _error in _cleanup_errors:
+            print(f"[vxparser] Child-process cleanup warning: {_error}", flush=True)
+    else:
+        print("[vxparser] Background refresh processes stopped", flush=True)
