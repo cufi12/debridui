@@ -85,6 +85,29 @@ def _requests_get_with_timeout(*args, **kwargs):
     return response
 requests.get = _requests_get_with_timeout
 
+# Vavoo's live resolver uses requests.post without timeouts. Bound those calls
+# too, and log only destination hosts/status (never signed URLs or headers).
+_original_requests_post = requests.post
+def _requests_post_with_timeout(*args, **kwargs):
+    kwargs.setdefault("timeout", (5, 30))
+    url = str(args[0]) if args else str(kwargs.get("url", ""))
+    is_stream_resolver = "dezor.net" in url or "kool.to" in url
+    started = _request_time.monotonic()
+    try:
+        response = _original_requests_post(*args, **kwargs)
+    except Exception as exc:
+        if is_stream_resolver:
+            elapsed = _request_time.monotonic() - started
+            from urllib.parse import urlsplit
+            print(f"[STREAM] resolver request failed host={urlsplit(url).hostname} elapsed={elapsed:.1f}s error={type(exc).__name__}: {exc}", flush=True)
+        raise
+    if is_stream_resolver:
+        elapsed = _request_time.monotonic() - started
+        from urllib.parse import urlsplit
+        print(f"[STREAM] resolver response host={urlsplit(url).hostname} status={response.status_code} elapsed={elapsed:.1f}s", flush=True)
+    return response
+requests.post = _requests_post_with_timeout
+
 # The upstream playlist builder derives its public host from the container NIC.
 # Force loopback: DebridUI rewrites these URLs to its signed public proxy routes.
 import utils.video as video
@@ -96,6 +119,54 @@ video.port = int(common.get_setting("server_port"))
 # services directly triggers an upstream circular-import failure.
 import api
 import services
+import utils.vavoo as vavoo
+from urllib.parse import urlsplit
+
+# Log the status of Xtream playlist/live requests without recording credentials
+# or full upstream URLs.
+@api.app.middleware("http")
+async def _debridui_stream_request_log(request, call_next):
+    path = request.url.path
+    if path == "/get.php" or path.startswith("/live/"):
+        response = await call_next(request)
+        if path.startswith("/live/"):
+            parts = path.strip("/").split("/")
+            stream_id = parts[-1].rsplit(".", 1)[0] if parts else "unknown"
+            location = response.headers.get("location", "")
+            target_host = urlsplit(location).hostname if location else None
+            print(f"[STREAM] live response id={stream_id} status={response.status_code} target_host={target_host or 'none'}", flush=True)
+        else:
+            print(f"[STREAM] playlist response status={response.status_code}", flush=True)
+        return response
+    return await call_next(request)
+
+# Run a small, read-only startup smoke test against the first two stored HLS
+# channels. This exercises the same Vavoo resolver used by /live without
+# exposing the resulting signed playback URLs.
+def _diagnose_live_sources():
+    import sqlite3
+    try:
+        connection = sqlite3.connect(common.db1, timeout=5)
+        connection.row_factory = sqlite3.Row
+        rows = connection.execute(
+            "SELECT id, hls FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id LIMIT 2"
+        ).fetchall()
+        connection.close()
+        print(f"[STREAM] startup check found {len(rows)} HLS channel(s)", flush=True)
+        for row in rows:
+            try:
+                link = vavoo.resolve_link(row["hls"])
+                host = urlsplit(link).hostname if link else None
+                scheme = urlsplit(link).scheme if link else None
+                print(f"[STREAM] startup check id={row['id']} resolved={bool(link)} scheme={scheme or 'none'} host={host or 'none'}", flush=True)
+            except Exception as exc:
+                print(f"[STREAM] startup check id={row['id']} failed error={type(exc).__name__}: {exc}", flush=True)
+    except Exception as exc:
+        print(f"[STREAM] startup check unavailable error={type(exc).__name__}: {exc}", flush=True)
+
+stream_diagnostic = Process(target=_diagnose_live_sources, name="vxparser-stream-diagnostic")
+stream_diagnostic.start()
+print(f"[vxparser] Started stream diagnostic (pid={stream_diagnostic.pid})", flush=True)
 
 # Keep only EPG's independent background service. Channel DB fill and M3U8
 # generation are sequenced by the management bridge to avoid SQLite writers
