@@ -36,6 +36,9 @@ jobs:
       - name: Typecheck and lint
         run: bun run verify
 
+      - name: Validate VxParser supervisor and bridge syntax
+        run: python3 -m py_compile scripts/run-services.py scripts/vxparser_service.py scripts/vxparser_bridge.py
+
       - name: Test provider IPv4 SSRF protections
         run: bun scripts/provider-ipv4-ssrf-test.ts
 
