@@ -52,22 +52,37 @@ Immediate revocation is currently global: rotate `VXPARSER_TOKEN_SECRET` to
 invalidate every previously issued M3U link. Configure this as a separate,
 random secret of at least 32 characters on the service. Rotation also means
 users must generate new playlist links. Individual per-link revocation is not
-implemented because it requires persistent token records and a database
-migration; no such migration is included or applied by this branch.
+implemented.
 
 ## Data and persistence
 
 VxParser keeps its own SQLite databases and generated files under its package
 directory. Render's ephemeral filesystem can lose that state on restart.
-Durable custom lists and settings require persistent storage. This branch does
-not connect VxParser to the production PostgreSQL database and does not alter
-DebridUI's database schema.
+
+Neon PostgreSQL is not a drop-in replacement for VxParser's SQLite database:
+the upstream parser expects its own SQLite schema, files, and runtime behavior.
+Moving those tables into DebridUI's PostgreSQL database would not make the
+parser durable and could break startup or refresh jobs. The correct first
+persistence layer for the parser itself is a persistent disk mounted at the
+VxParser data directory on its Docker service.
+
+Neon can be used separately for DebridUI-owned control-plane data such as
+refresh history, last-success timestamps, checksums, and future per-link
+revocation metadata. Those records should be added through Drizzle migrations
+and tested on an isolated Neon branch. They must not be treated as a substitute
+for the parser's SQLite files or the live stream resolver. No Neon schema
+migration is included or applied by this feature branch.
+
+The isolated Neon test branch is a disposable schema-test environment. The
+existing DebridUI test database and all authentication/session tables remain
+unchanged.
 
 ## Validation still required
 
 - Build and type-check this feature branch.
-- Deploy it only to the isolated VXParser test service.
+- Validate the Docker runtime on the isolated VXParser test service.
 - Verify settings load/save, M3U creation, playlist playback, and token rejection.
+- Add and test any Neon control-plane migration on an isolated Neon branch first.
 - Review the upstream VxParser license and the effect of its settings/version
   initialization before any production release.
 

@@ -23,8 +23,12 @@ export async function GET(request: NextRequest) {
         if (!source.startsWith("#EXTM3U"))
             return NextResponse.json({ error: "VXParser hat keine gültige M3U geliefert." }, { status: 502 });
         const { token } = createVxParserToken(session.user.id);
-        const prefix = new URL(`/api/iptv/vxparser/stream/${token}/`, request.nextUrl.origin).toString();
-        const playlist = source.replace(/https?:\/\/127\.0\.0\.1:8080\//g, prefix);
+        // Render may expose an internal bind origin in NextRequest; prefer its canonical public URL.
+        const publicOrigin = process.env.RENDER_EXTERNAL_URL || request.nextUrl.origin;
+        const prefix = new URL(`/api/iptv/vxparser/stream/${token}/`, publicOrigin).toString();
+        const playlist = source
+            .replaceAll("http://127.0.0.1:8080/", prefix)
+            .replaceAll("https://127.0.0.1:8080/", prefix);
         return new Response(playlist, {
             headers: {
                 "Content-Type": "audio/x-mpegurl; charset=utf-8",

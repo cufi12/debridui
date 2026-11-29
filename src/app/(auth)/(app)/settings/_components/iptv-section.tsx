@@ -57,7 +57,12 @@ export function IPTVSettingsSection() {
                     onChange={(event) => update({ playlistUrl: event.target.value })}
                 />
                 {settings.playlistUrl && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => update({ playlistUrl: "" })} disabled={!ready}>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => update({ playlistUrl: "" })}
+                        disabled={!ready}>
                         Alte M3U-Adresse entfernen
                     </Button>
                 )}
@@ -73,7 +78,12 @@ export function IPTVSettingsSection() {
                     onChange={(event) => update({ epgUrl: event.target.value })}
                 />
                 {settings.epgUrl && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => update({ epgUrl: "" })} disabled={!ready}>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => update({ epgUrl: "" })}
+                        disabled={!ready}>
                         Alte EPG-Adresse entfernen
                     </Button>
                 )}
