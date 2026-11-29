@@ -89,6 +89,20 @@ export async function POST(request: Request) {
                 { status: response.status, headers: { "Cache-Control": "no-store" } }
             );
         }
+        if (data.status === "succeeded") {
+            await updateRun(runId, "succeeded", startedAt);
+            return NextResponse.json(
+                { success: true, status: "succeeded", runId },
+                { headers: { "Cache-Control": "no-store" } }
+            );
+        }
+        if (data.status === "failed") {
+            await updateRun(runId, "failed", startedAt, "refresh_process_failed");
+            return NextResponse.json(
+                { success: false, status: "failed", runId },
+                { status: 502, headers: { "Cache-Control": "no-store" } }
+            );
+        }
         if (data.status !== "started" && data.status !== "running") {
             await updateRun(runId, "failed", startedAt, "unexpected_upstream_status");
             return NextResponse.json(
@@ -101,8 +115,13 @@ export async function POST(request: Request) {
             { headers: { "Cache-Control": "no-store" } }
         );
     } catch {
-        await updateRun(runId, "failed", startedAt, "upstream_unavailable");
-        return NextResponse.json({ error: "VXParser ist derzeit nicht verfügbar." }, { status: 503 });
+        // A timeout is ambiguous: the loopback worker may have accepted the
+        // request even though this HTTP request did not receive its response.
+        // Keep the run pending and reconcile it through GET using this run ID.
+        return NextResponse.json(
+            { success: true, status: "running", runId, startCheckPending: true },
+            { status: 202, headers: { "Cache-Control": "no-store" } }
+        );
     }
 }
 
@@ -152,9 +171,24 @@ export async function GET(request: Request) {
             );
         }
         if (data.status === "idle") {
+            // Allow a short window for a timed-out POST to finish reaching
+            // the bridge before treating the missing in-memory run as lost.
+            if (Date.now() - run.startedAt.getTime() < 30_000) {
+                return NextResponse.json(
+                    { success: true, status: "running", runId, startCheckPending: true },
+                    { headers: { "Cache-Control": "no-store" } }
+                );
+            }
             await updateRun(runId, "failed", run.startedAt, "refresh_state_lost");
             return NextResponse.json(
                 { success: false, status: "failed", runId, errorCode: "refresh_state_lost" },
+                { headers: { "Cache-Control": "no-store" } }
+            );
+        }
+        if (data.status !== "running") {
+            await updateRun(runId, "failed", run.startedAt, "unexpected_upstream_status");
+            return NextResponse.json(
+                { success: false, status: "failed", runId, errorCode: "unexpected_upstream_status" },
                 { headers: { "Cache-Control": "no-store" } }
             );
         }
@@ -163,6 +197,13 @@ export async function GET(request: Request) {
             { headers: { "Cache-Control": "no-store" } }
         );
     } catch {
+        if (Date.now() - run.startedAt.getTime() > 30 * 60_000) {
+            await updateRun(runId, "failed", run.startedAt, "status_unavailable_timeout");
+            return NextResponse.json(
+                { success: false, status: "failed", runId, errorCode: "status_unavailable_timeout" },
+                { headers: { "Cache-Control": "no-store" } }
+            );
+        }
         return NextResponse.json(
             { success: true, status: "running", runId, statusCheckUnavailable: true },
             { headers: { "Cache-Control": "no-store" } }
