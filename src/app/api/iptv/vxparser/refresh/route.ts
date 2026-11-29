@@ -76,6 +76,8 @@ export async function POST(request: Request) {
     try {
         const response = await fetch("http://127.0.0.1:8080/debridui/refresh", {
             method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ runId }),
             cache: "no-store",
             signal: AbortSignal.timeout(8000),
         });
@@ -125,12 +127,13 @@ export async function GET(request: Request) {
     }
 
     try {
-        const response = await fetch("http://127.0.0.1:8080/debridui/refresh/status", {
+        const response = await fetch(`http://127.0.0.1:8080/debridui/refresh/status?runId=${runId}`, {
             cache: "no-store",
             signal: AbortSignal.timeout(5000),
         });
         if (!response.ok) throw new Error("status_unavailable");
         const data = await response.json();
+        if (data.runId !== runId) throw new Error("refresh_id_mismatch");
         if (data.status === "succeeded") {
             await updateRun(runId, "succeeded", run.startedAt);
             return NextResponse.json(
