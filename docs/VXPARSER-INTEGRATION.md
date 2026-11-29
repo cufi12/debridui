@@ -57,7 +57,19 @@ implemented.
 ## Data and persistence
 
 VxParser keeps its own SQLite databases and generated files under its package
-directory. Render's ephemeral filesystem can lose that state on restart.
+directory by default. Render's ephemeral filesystem can lose that state on restart.
+
+The sidecar now supports an optional `VX_PARSER_DATA_DIR` environment variable.
+When set, startup safely moves any existing package-local `data` directory into
+the configured directory (without overwriting files already present there),
+then creates a directory symlink so upstream VXParser continues using its
+expected paths. When unset, upstream behavior is unchanged. The configured
+directory must be outside the installed VXParser package and writable by the
+service user. For a Render persistent disk mounted at `/var/data`, use
+`VX_PARSER_DATA_DIR=/var/data/vxparser`. Do not set this variable until that
+disk is actually attached and writable; a path on the normal container
+filesystem is still ephemeral. Unit tests cover migration, preservation of
+existing disk files, default behavior, and path-safety checks.
 
 Neon PostgreSQL is not a drop-in replacement for VxParser's SQLite database:
 the upstream parser expects its own SQLite schema, files, and runtime behavior.

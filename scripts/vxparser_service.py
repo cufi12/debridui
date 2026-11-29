@@ -9,6 +9,12 @@ import vxparser
 package_dir = os.path.dirname(os.path.abspath(vxparser.__file__))
 sys.path.insert(0, package_dir)
 
+# Redirect VXParser's package-local SQLite/cache/list files before importing common.py.
+from vxparser_storage import configure_from_environment
+_data_dir = configure_from_environment(package_dir)
+if _data_dir:
+    print(f"[vxparser] Using configured data directory: {_data_dir}", flush=True)
+
 # Upstream imports utils.xstream before defining UvicornServer. xstream imports
 # services, and services imports UvicornServer from this still-partial api
 # module. Publish the class before that import; api.py's original definition
