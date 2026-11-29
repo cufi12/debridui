@@ -63,10 +63,26 @@ common.set_setting("serienstream_password", "")
 # provider request can otherwise block the entire EPG refresh indefinitely.
 # Apply a bounded default to requests.get while preserving explicit timeouts.
 import requests
+import time as _request_time
 _original_requests_get = requests.get
 def _requests_get_with_timeout(*args, **kwargs):
     kwargs.setdefault("timeout", (5, 30))
-    return _original_requests_get(*args, **kwargs)
+    url = str(args[0]) if args else str(kwargs.get("url", ""))
+    is_epg_provider = "live.tvspielfilm.de" in url
+    started = _request_time.monotonic()
+    if is_epg_provider:
+        print(f"[EPG] HTTP start pid={os.getpid()} url={url}", flush=True)
+    try:
+        response = _original_requests_get(*args, **kwargs)
+    except Exception as exc:
+        if is_epg_provider:
+            elapsed = _request_time.monotonic() - started
+            print(f"[EPG] HTTP failed pid={os.getpid()} elapsed={elapsed:.1f}s error={type(exc).__name__}: {exc}", flush=True)
+        raise
+    if is_epg_provider:
+        elapsed = _request_time.monotonic() - started
+        print(f"[EPG] HTTP done pid={os.getpid()} status={response.status_code} elapsed={elapsed:.1f}s", flush=True)
+    return response
 requests.get = _requests_get_with_timeout
 
 # The upstream playlist builder derives its public host from the container NIC.
