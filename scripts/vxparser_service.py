@@ -44,6 +44,10 @@ common.set_setting("init", "1")
 common.set_setting("lang", "1")
 common.set_setting("server_host", "127.0.0.1")
 common.set_setting("server_port", str(int(os.getenv("VX_PARSER_PORT", "8080"))))
+# Vavoo's live HLS URLs are stored in channel.hls. The upstream Xtream
+# endpoint defaults to the TS mode, which instead queries channel.url (empty
+# for these channels) and returns 404. Force HLS mode for Vavoo live playback.
+common.set_setting("xtream_codec", "h")
 # The test service runs Vavoo channel DB fill and playlist generation as one
 # sequential refresh pipeline. Do not start the upstream M3U8 loop in parallel:
 # both paths write the same SQLite channel database.
