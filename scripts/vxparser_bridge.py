@@ -4,6 +4,7 @@ from api import app
 import utils.common as common
 import services
 import threading
+import time
 
 PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
 
@@ -17,16 +18,16 @@ def _set_refresh_result(run_id, status, error=None):
         _refresh_runs.pop(next(iter(_refresh_runs)))
 
 
-def _wait_for_process(process, label):
-    """Wait for a child process, then stop it if it exceeds the refresh budget."""
-    process.join(timeout=20 * 60)
+def _wait_for_process(process, label, deadline):
+    """Wait within the shared refresh budget, then stop an overdue child process."""
+    process.join(timeout=max(0, deadline - time.monotonic()))
     if process.is_alive():
         process.terminate()
         process.join(timeout=10)
         if process.is_alive():
             process.kill()
             process.join(timeout=5)
-        raise TimeoutError(f"VxParser {label} exceeded the 20-minute process limit")
+        raise TimeoutError(f"VxParser {label} exceeded the 20-minute total refresh limit")
     if process.exitcode != 0:
         raise RuntimeError(f"VxParser {label} exited with code {process.exitcode}")
 
@@ -34,11 +35,12 @@ def _wait_for_process(process, label):
 def _run_refresh_pipeline(run_id):
     """Run channel DB fill, then playlist generation, never concurrently."""
     try:
+        deadline = time.monotonic() + 20 * 60
         services.handler("db_start")
         db_process = services.proc.get("db_p")
         if db_process is None:
             raise RuntimeError("VxParser did not create the database refresh process")
-        _wait_for_process(db_process, "database refresh")
+        _wait_for_process(db_process, "database refresh", deadline)
 
         # sky_m3u8 reads and updates the same channel SQLite database as
         # sky_dbfill, so it must only start after the DB fill has completed.
@@ -46,7 +48,7 @@ def _run_refresh_pipeline(run_id):
         playlist_process = services.proc.get("m3u8_p")
         if playlist_process is None:
             raise RuntimeError("VxParser did not create the playlist process")
-        _wait_for_process(playlist_process, "playlist generation")
+        _wait_for_process(playlist_process, "playlist generation", deadline)
 
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
