@@ -67,16 +67,23 @@ export default function IPTVPage() {
     useEffect(() => {
         try {
             const config = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") as IPTVConfig;
-            const initialPlaylist = config.playlistUrl || "/api/iptv/playlist";
+            const legacyPlaylist = config.playlistUrl === "/api/iptv/playlist";
+            const initialPlaylist = !config.playlistUrl || legacyPlaylist
+                ? "/api/iptv/vxparser/playlist"
+                : config.playlistUrl;
             setPlaylistUrl(initialPlaylist);
             setEpgUrl(config.epgUrl || "");
             autoLoadUrlRef.current = initialPlaylist;
+            if (legacyPlaylist || !config.playlistUrl) {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, playlistUrl: initialPlaylist }));
+            }
             const localCache = JSON.parse(localStorage.getItem(PLAYLIST_CACHE_KEY) || "null") as {
                 url?: string;
                 channels?: IPTVChannel[];
             } | null;
             if (
-                localCache?.url === config.playlistUrl &&
+                !legacyPlaylist &&
+                localCache?.url === initialPlaylist &&
                 Array.isArray(localCache?.channels) &&
                 localCache.channels.length
             ) {
@@ -209,7 +216,7 @@ export default function IPTVPage() {
     }
 
     async function loadPlaylist() {
-        if (!/^https?:\/\//i.test(playlistUrl.trim()) && playlistUrl.trim() !== "/api/iptv/playlist") {
+        if (!/^https?:\/\//i.test(playlistUrl.trim()) && playlistUrl.trim() !== "/api/iptv/playlist" && playlistUrl.trim() !== "/api/iptv/vxparser/playlist") {
             setError("Bitte eine gültige M3U-URL eingeben.");
             return;
         }
@@ -315,8 +322,8 @@ export default function IPTVPage() {
         <div className="mx-auto w-full max-w-6xl space-y-4 pb-16">
             <PageHeader icon={Tv} title="IPTV" description="Live-TV aus deiner M3U-Playlist" />
             <p className="text-xs text-muted-foreground">
-                Standardmässig werden frei verfügbare Länder-Playlists für Deutschland, Schweiz, Österreich,
-                Albanien/Kosovo und Türkei geladen. Eigene autorisierte M3U-Quellen kannst du weiterhin eintragen.
+                Standardmässig wird die lokale Vavoo-/VXParser-Playlist geladen. Die Sender und Provider-Gruppen
+                stammen aus deiner VXParser-Datenbank. Eigene autorisierte M3U-Quellen kannst du weiterhin eintragen.
             </p>
             {!channels.length && (
                 <section className="rounded-lg border border-border/60 p-4 space-y-3">
