@@ -17,6 +17,20 @@ def _set_refresh_result(run_id, status, error=None):
         _refresh_runs.pop(next(iter(_refresh_runs)))
 
 
+def _wait_for_process(process, label):
+    """Wait for a child process, then stop it if it exceeds the refresh budget."""
+    process.join(timeout=20 * 60)
+    if process.is_alive():
+        process.terminate()
+        process.join(timeout=10)
+        if process.is_alive():
+            process.kill()
+            process.join(timeout=5)
+        raise TimeoutError(f"VxParser {label} exceeded the 20-minute process limit")
+    if process.exitcode != 0:
+        raise RuntimeError(f"VxParser {label} exited with code {process.exitcode}")
+
+
 def _run_refresh_pipeline(run_id):
     """Run channel DB fill, then playlist generation, never concurrently."""
     try:
@@ -24,9 +38,7 @@ def _run_refresh_pipeline(run_id):
         db_process = services.proc.get("db_p")
         if db_process is None:
             raise RuntimeError("VxParser did not create the database refresh process")
-        db_process.join()
-        if db_process.exitcode != 0:
-            raise RuntimeError(f"VxParser database refresh exited with code {db_process.exitcode}")
+        _wait_for_process(db_process, "database refresh")
 
         # sky_m3u8 reads and updates the same channel SQLite database as
         # sky_dbfill, so it must only start after the DB fill has completed.
@@ -34,9 +46,7 @@ def _run_refresh_pipeline(run_id):
         playlist_process = services.proc.get("m3u8_p")
         if playlist_process is None:
             raise RuntimeError("VxParser did not create the playlist process")
-        playlist_process.join()
-        if playlist_process.exitcode != 0:
-            raise RuntimeError(f"VxParser playlist generation exited with code {playlist_process.exitcode}")
+        _wait_for_process(playlist_process, "playlist generation")
 
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
@@ -115,7 +125,7 @@ async def debridui_refresh(payload: dict = Body(...)):
         worker.start()
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
-        _refresh_runs[run_id] = {"status": "failed", "error": error}
+        _set_refresh_result(run_id, "failed", error)
         _refresh_lock.release()
         print(f"[vxparser] Could not start refresh worker: {error}", flush=True)
         raise HTTPException(status_code=500, detail="Refresh worker could not be started.") from exc
