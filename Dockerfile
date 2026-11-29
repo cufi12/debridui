@@ -8,20 +8,7 @@ RUN apt-get update \
     && python3 -m venv /opt/vxparser-venv \
     && /opt/vxparser-venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/vxparser-venv/bin/pip install --no-cache-dir vxparser==1.5.0 \
-    && /opt/vxparser-venv/bin/python - <<'PY'
-from pathlib import Path
-import vxparser
-
-package_dir = Path(vxparser.__file__).resolve().parent
-api_source = (package_dir / "api.py").read_text(encoding="utf-8")
-services_source = (package_dir / "services.py").read_text(encoding="utf-8")
-if "import utils.xstream as xstream" not in api_source:
-    raise SystemExit("VXParser 1.5.0 API import-cycle patch point is missing")
-for required in ('"db_start"', '"m3u8_start"', '"db_p"', '"m3u8_p"'):
-    if required not in services_source:
-        raise SystemExit(f"VXParser 1.5.0 refresh API is missing {required}")
-print("VXParser 1.5.0 refresh API compatibility checks passed")
-PY
+    && /opt/vxparser-venv/bin/python -c 'from pathlib import Path; import vxparser; root=Path(vxparser.__file__).resolve().parent; api=(root/"api.py").read_text(encoding="utf-8"); services=(root/"services.py").read_text(encoding="utf-8"); assert "import utils.xstream as xstream" in api, "VXParser 1.5.0 API import-cycle patch point is missing"; assert all(token in services for token in ("\\"db_start\\"", "\\"m3u8_start\\"", "\\"db_p\\"", "\\"m3u8_p\\"")), "VXParser 1.5.0 refresh API is incompatible"; print("VXParser 1.5.0 refresh API compatibility checks passed")' \
     && chmod -R a+rwX /opt/vxparser-venv/lib/python3.*/site-packages/vxparser
 
 FROM base AS deps
