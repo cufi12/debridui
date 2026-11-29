@@ -2,13 +2,17 @@
 FROM oven/bun:1 AS base
 WORKDIR /app
 
+# Sanitize the installed upstream defaults in the same image layer as pip install.
+COPY scripts/vxparser_sanitize.py /tmp/vxparser_sanitize.py
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/vxparser-venv \
     && /opt/vxparser-venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/vxparser-venv/bin/pip install --no-cache-dir vxparser==1.5.0 \
-    && /opt/vxparser-venv/bin/python -c 'from pathlib import Path; import vxparser; root=Path(vxparser.__file__).resolve().parent; api=(root/"api.py").read_text(encoding="utf-8"); services=(root/"services.py").read_text(encoding="utf-8"); assert "import utils.xstream as xstream" in api, "VXParser 1.5.0 API import-cycle patch point is missing"; assert all(key in services for key in ("db_start", "m3u8_start", "db_p", "m3u8_p")), "VXParser 1.5.0 refresh API is incompatible"; print("VXParser 1.5.0 refresh API compatibility checks passed")' \
+    && /opt/vxparser-venv/bin/python -c 'from pathlib import Path; import sys, vxparser; sys.path.insert(0, "/tmp"); from vxparser_sanitize import sanitize_embedded_credentials; root=Path(vxparser.__file__).resolve().parent; sanitize_embedded_credentials(root/"utils"/"common.py"); api=(root/"api.py").read_text(encoding="utf-8"); services=(root/"services.py").read_text(encoding="utf-8"); assert "import utils.xstream as xstream" in api, "VXParser 1.5.0 API import-cycle patch point is missing"; assert all(key in services for key in ("db_start", "m3u8_start", "db_p", "m3u8_p")), "VXParser 1.5.0 refresh API is incompatible"; print("VXParser 1.5.0 compatibility and credential sanitization checks passed")' \
+    && rm /tmp/vxparser_sanitize.py \
     && chmod -R a+rwX /opt/vxparser-venv/lib/python3.*/site-packages/vxparser
 
 FROM base AS deps
