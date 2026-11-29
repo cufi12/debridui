@@ -113,7 +113,7 @@ start is rejected with HTTP 409. Repeated POSTs carrying the same run ID are
 idempotent and return that run's existing state. If the initial HTTP request
 times out after the worker may already have accepted it, the Neon row remains
 pending while the matching status is reconciled. An idle result has a short
-startup grace period before it is classified as lost. Each child process is
+startup grace period before it is classified as lost. The complete DB-fill plus playlist sequence is
 limited to 20 minutes; timed-out processes are terminated and reported failed.
 The settings page and scheduled workflow wait long enough to observe that
 bounded execution window.
