@@ -11,6 +11,7 @@ PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
 
 _refresh_lock = threading.Lock()
 _refresh_runs = {}
+_refresh_tasks = {}
 
 
 def _set_refresh_result(run_id, status, error=None):
@@ -129,7 +130,9 @@ async def debridui_refresh(payload: dict = Body(...)):
         raise HTTPException(status_code=409, detail="Ein nicht verwalteter VXParser-Prozess läuft bereits.")
     _set_refresh_result(run_id, "running")
     try:
-        asyncio.create_task(_run_refresh_pipeline(run_id), name=f"vxparser-refresh-{run_id}")
+        task = asyncio.create_task(_run_refresh_pipeline(run_id), name=f"vxparser-refresh-{run_id}")
+        _refresh_tasks[run_id] = task
+        task.add_done_callback(lambda _task: _refresh_tasks.pop(run_id, None))
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
         _set_refresh_result(run_id, "failed", error)
