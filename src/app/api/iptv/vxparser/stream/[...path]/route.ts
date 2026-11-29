@@ -4,19 +4,50 @@ import { verifyVxParserToken } from "@/lib/iptv/vxparser-token";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+function isPrivateHost(hostname: string) {
+    const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || host === "0.0.0.0") {
+        return true;
+    }
+    const parts = host.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+        return false;
+    }
+    const [a, b] = parts;
+    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168;
+}
+
 export async function GET(_request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
     const { path } = await context.params;
     const [token, ...upstreamPath] = path;
     if (!token || !verifyVxParserToken(token) || !upstreamPath.length) {
         return NextResponse.json({ error: "Ungültiger oder fehlender Playlist-Zugriff." }, { status: 401 });
     }
+
     const safePath = upstreamPath.map((part) => encodeURIComponent(part)).join("/");
     try {
+        // Keep VXParser's redirect intact. HLS playlists commonly contain relative
+        // segment URLs; following the redirect here would serve the remote playlist
+        // under our proxy URL and make those relative segments point back to VXParser.
         const upstream = await fetch("http://127.0.0.1:8080/" + safePath, {
             cache: "no-store",
-            redirect: "follow",
+            redirect: "manual",
             signal: AbortSignal.timeout(60000),
         });
+
+        if (upstream.status >= 300 && upstream.status < 400) {
+            const location = upstream.headers.get("location");
+            if (!location) {
+                return NextResponse.json({ error: "VXParser hat eine unvollständige Stream-Weiterleitung geliefert." }, { status: 502 });
+            }
+            const target = new URL(location, "http://127.0.0.1:8080");
+            if (!["http:", "https:"].includes(target.protocol) || isPrivateHost(target.hostname)) {
+                return NextResponse.json({ error: "VXParser hat ein ungültiges Stream-Ziel geliefert." }, { status: 502 });
+            }
+            return NextResponse.redirect(target, 302);
+        }
+
         if (!upstream.ok || !upstream.body) {
             return NextResponse.json(
                 { error: "VXParser konnte den Stream nicht öffnen." },
