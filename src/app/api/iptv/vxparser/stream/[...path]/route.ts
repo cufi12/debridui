@@ -26,6 +26,8 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
     }
 
     const safePath = upstreamPath.map((part) => encodeURIComponent(part)).join("/");
+    const streamId = upstreamPath[upstreamPath.length - 1] || "unknown";
+    console.info("[vxparser] Stream proxy request", { streamId });
     try {
         // Keep VXParser's redirect intact. HLS playlists commonly contain relative
         // segment URLs; following the redirect here would serve the remote playlist
@@ -45,9 +47,15 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
             if (!["http:", "https:"].includes(target.protocol) || isPrivateHost(target.hostname)) {
                 return NextResponse.json({ error: "VXParser hat ein ungültiges Stream-Ziel geliefert." }, { status: 502 });
             }
+            console.info("[vxparser] Stream proxy redirect", {
+                streamId,
+                status: upstream.status,
+                targetHost: target.hostname,
+            });
             return NextResponse.redirect(target, 302);
         }
 
+        console.info("[vxparser] Stream proxy response", { streamId, status: upstream.status });
         if (!upstream.ok || !upstream.body) {
             return NextResponse.json(
                 { error: "VXParser konnte den Stream nicht öffnen." },
@@ -60,7 +68,11 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
         headers.set("Cache-Control", "no-store");
         headers.set("X-Content-Type-Options", "nosniff");
         return new Response(upstream.body, { status: 200, headers });
-    } catch {
+    } catch (error) {
+        console.error("[vxparser] Stream proxy failed", {
+            streamId,
+            error: error instanceof Error ? error.message : "unknown",
+        });
         return NextResponse.json({ error: "VXParser ist derzeit nicht erreichbar." }, { status: 502 });
     }
 }
