@@ -18,21 +18,49 @@ const EPG_CACHE_TTL = 6 * 60 * 60 * 1000;
 type IPTVConfig = { playlistUrl?: string; epgUrl?: string };
 
 async function fetchIPTVText(url: string): Promise<string> {
-    const response = await fetch(url.startsWith("/") ? url : `/api/iptv/proxy?url=${encodeURIComponent(url)}`, {
-        method: "GET",
-        cache: "no-store",
-    });
-    if (!response.ok) {
-        let message = `IPTV-Abruf fehlgeschlagen (HTTP ${response.status}).`;
+    const isInternalVxParser = url === "/api/iptv/vxparser/playlist";
+    const attempts = isInternalVxParser ? 42 : 1;
+    let lastError: Error | null = null;
+
+    for (let attempt = 0; attempt < attempts; attempt++) {
+        let response: Response;
         try {
-            const data = (await response.json()) as { error?: string };
-            if (data.error) message = data.error;
-        } catch {
-            // Keep the HTTP status message when the response is not JSON.
+            response = await fetch(
+                url.startsWith("/") ? url : \`/api/iptv/proxy?url=\${encodeURIComponent(url)}\`,
+                { method: "GET", cache: "no-store" }
+            );
+        } catch (cause) {
+            if (!isInternalVxParser || attempt === attempts - 1) throw cause;
+            lastError = cause instanceof Error ? cause : new Error("VXParser ist noch nicht erreichbar.");
+            await new Promise((resolve) => setTimeout(resolve, 5000));
+            continue;
         }
-        throw new Error(message);
+
+        if (!response.ok) {
+            let message = \`IPTV-Abruf fehlgeschlagen (HTTP \${response.status}).\`;
+            try {
+                const data = (await response.json()) as { error?: string };
+                if (data.error) message = data.error;
+            } catch {
+                // Keep the HTTP status message when the response is not JSON.
+            }
+            const error = new Error(message);
+            if (
+                !isInternalVxParser ||
+                ![409, 502, 503].includes(response.status) ||
+                attempt === attempts - 1
+            ) {
+                throw error;
+            }
+            lastError = error;
+            await new Promise((resolve) => setTimeout(resolve, 5000));
+            continue;
+        }
+
+        return await response.text();
     }
-    return await response.text();
+
+    throw lastError ?? new Error("VXParser konnte nach dem Neustart nicht rechtzeitig geladen werden.");
 }
 
 function getNowNext(channel: IPTVChannel, programs: XMLTVProgram[]) {
