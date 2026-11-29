@@ -408,6 +408,14 @@ export class TraktClient {
             url = `${url}${separator}extended=${extended}`;
         }
 
+        if (!this.clientId?.trim()) {
+            throw new TraktError(
+                "Trakt API client ID is missing. Set NEXT_PUBLIC_TRAKT_CLIENT_ID in the test service environment.",
+                undefined,
+                endpoint
+            );
+        }
+
         try {
             const response = await fetch(url, {
                 ...options,

@@ -66,23 +66,70 @@ parser durable and could break startup or refresh jobs. The correct first
 persistence layer for the parser itself is a persistent disk mounted at the
 VxParser data directory on its Docker service.
 
-Neon can be used separately for DebridUI-owned control-plane data such as
-refresh history, last-success timestamps, checksums, and future per-link
-revocation metadata. Those records should be added through Drizzle migrations
-and tested on an isolated Neon branch. They must not be treated as a substitute
-for the parser's SQLite files or the live stream resolver. No Neon schema
-migration is included or applied by this feature branch.
+Neon is used separately for DebridUI-owned control-plane metadata. This branch
+adds a small `vxparser_refresh_runs` table containing only refresh status,
+source, timestamps, duration, and a bounded error code. It never stores playlist
+contents, stream URLs, credentials, tokens, or user/session data. The refresh
+handler keeps at most the latest 50 runs.
 
-The isolated Neon test branch is a disposable schema-test environment. The
-existing DebridUI test database and all authentication/session tables remain
-unchanged.
+The Drizzle migration is `drizzle/0007_vxparser_refresh_runs.sql`. It was
+applied and verified only on the isolated Neon branch
+`vxparser-persistence-test`; no migration was run against the default or
+production branch. Existing authentication/session tables were not modified.
+
+A GitHub Actions workflow (`.github/workflows/vxparser-refresh.yml`) is
+prepared for a six-hour schedule and manual dispatch. While this remains a
+feature branch, it can be tested via **Run workflow** by selecting this branch.
+GitHub only activates scheduled workflows from the repository's default
+branch; recurring runs therefore will not start until this workflow is
+reviewed and merged into the default branch. Do not merge it solely to enable
+the schedule before the test-service flow has been validated. It calls the
+existing DebridUI refresh endpoint; the actual VxParser process still runs in
+the Docker service, not on the GitHub runner. Configure these two repository
+Actions secrets before enabling scheduled refreshes:
+
+- `VXPARSER_REFRESH_URL`: the full HTTPS URL ending in
+  `/api/iptv/vxparser/refresh` for the intended VXParser service.
+- `VXPARSER_REFRESH_SECRET`: a new random secret (at least 32 characters),
+  also configured as the service environment variable with the same name.
+
+The endpoint accepts this bearer secret for automation and retains the
+existing signed-in administrator flow. The workflow retries requests to allow
+a free Render service to wake from sleep. GitHub Actions does not host the
+stream resolver or replace the VxParser SQLite runtime.
+
+Neon metadata is not a substitute for the parser's SQLite files or live stream
+resolver. The Neon test branch remains isolated; no production database or
+service configuration was changed.
+
+## Refresh completion tracking
+
+A successful HTTP response from the refresh trigger means only that the worker was
+accepted, not that the refresh completed. The bridge therefore accepts the Neon run ID on `POST /debridui/refresh` and
+exposes `GET /debridui/refresh/status?runId=...` with that same ID plus
+`running`, `succeeded`, or `failed`. Status is correlated per run, so a later
+refresh cannot overwrite the terminal state of an earlier one. A concurrent
+start is rejected with HTTP 409. Repeated POSTs carrying the same run ID are
+idempotent and return that run's existing state. If the initial HTTP request
+times out after the worker may already have accepted it, the Neon row remains
+pending while the matching status is reconciled. An idle result has a short
+startup grace period before it is classified as lost. The complete DB-fill plus playlist sequence is
+limited to 20 minutes; timed-out processes are terminated and reported failed.
+The settings page and scheduled workflow wait long enough to observe that
+bounded execution window.
+DebridUI keeps the Neon run in `started` until a status poll confirms a terminal
+state. The settings page polls until completion, and the scheduled GitHub
+workflow does the same. A worker failure or lost in-memory state is recorded as
+failed; an accepted start is never counted as success. Automatic retries of the
+POST trigger are intentionally disabled to avoid duplicate refresh requests.
 
 ## Validation still required
 
 - Build and type-check this feature branch.
 - Validate the Docker runtime on the isolated VXParser test service.
 - Verify settings load/save, M3U creation, playlist playback, and token rejection.
-- Add and test any Neon control-plane migration on an isolated Neon branch first.
+- Configure the two GitHub Actions secrets and the matching service secret, then
+  manually dispatch the scheduled refresh workflow against the isolated test service.
 - Review the upstream VxParser license and the effect of its settings/version
   initialization before any production release.
 

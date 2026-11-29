@@ -1,0 +1,65 @@
+name: VXParser scheduled refresh
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vxparser-scheduled-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Validate refresh configuration
+        env:
+          VXPARSER_REFRESH_URL: ${{ secrets.VXPARSER_REFRESH_URL }}
+          VXPARSER_REFRESH_SECRET: ${{ secrets.VXPARSER_REFRESH_SECRET }}
+        run: |
+          test -n "$VXPARSER_REFRESH_URL" || { echo "::error::Missing VXPARSER_REFRESH_URL repository secret"; exit 1; }
+          test -n "$VXPARSER_REFRESH_SECRET" || { echo "::error::Missing VXPARSER_REFRESH_SECRET repository secret"; exit 1; }
+
+      - name: Start VXParser refresh
+        id: start
+        env:
+          VXPARSER_REFRESH_URL: ${{ secrets.VXPARSER_REFRESH_URL }}
+          VXPARSER_REFRESH_SECRET: ${{ secrets.VXPARSER_REFRESH_SECRET }}
+        run: |
+          response="$(curl --fail-with-body --silent --show-error \
+            --connect-timeout 20 --max-time 60 \
+            -X POST "$VXPARSER_REFRESH_URL" \
+            -H "Authorization: Bearer $VXPARSER_REFRESH_SECRET" \
+            -H "Cache-Control: no-store")"
+          run_id="$(printf '%s' "$response" | jq -er '.runId')"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for actual refresh completion
+        env:
+          VXPARSER_REFRESH_URL: ${{ secrets.VXPARSER_REFRESH_URL }}
+          VXPARSER_REFRESH_SECRET: ${{ secrets.VXPARSER_REFRESH_SECRET }}
+          RUN_ID: ${{ steps.start.outputs.run_id }}
+        run: |
+          status_url="${VXPARSER_REFRESH_URL}?runId=${RUN_ID}"
+          for attempt in $(seq 1 100); do
+            response="$(curl --fail-with-body --silent --show-error \
+              --connect-timeout 3 --max-time 5 \
+              "$status_url" \
+              -H "Authorization: Bearer $VXPARSER_REFRESH_SECRET" \
+              -H "Cache-Control: no-store")"
+            status="$(printf '%s' "$response" | jq -er '.status')"
+            echo "VXParser refresh status: $status"
+            case "$status" in
+              succeeded) exit 0 ;;
+              failed) echo "::error::VXParser refresh failed"; exit 1 ;;
+              running) sleep 10 ;;
+              *) echo "::error::Unexpected VXParser refresh status"; exit 1 ;;
+            esac
+          done
+          echo "::error::VXParser refresh did not finish within the workflow time budget"
+          exit 1

@@ -44,15 +44,92 @@ common.set_setting("init", "1")
 common.set_setting("lang", "1")
 common.set_setting("server_host", "127.0.0.1")
 common.set_setting("server_port", str(int(os.getenv("VX_PARSER_PORT", "8080"))))
-# Keep upstream background refresh services enabled. Their defaults are five
-# days, but the initial timestamp is zero, so they perform the first refresh
-# immediately after startup and then repeat on the configured interval.
-common.set_setting("m3u8_service", "1")
+# Vavoo's live HLS URLs are stored in channel.hls. The upstream Xtream
+# endpoint defaults to the TS mode, which instead queries channel.url (empty
+# for these channels) and returns 404. Force HLS mode for Vavoo live playback.
+common.set_setting("xtream_codec", "h")
+# The test service runs Vavoo channel DB fill and playlist generation as one
+# sequential refresh pipeline. Do not start the upstream M3U8 loop in parallel:
+# both paths write the same SQLite channel database.
+common.set_setting("m3u8_service", "0")
+# EPG uses its separate database and can continue on its normal interval.
 common.set_setting("epg_service", "1")
 common.set_setting("vod_service", "0")
 common.set_setting("server_service", "0")
 common.set_setting("serienstream_username", "")
 common.set_setting("serienstream_password", "")
+
+# Upstream EPG downloads use requests.get without a timeout. One stalled
+# provider request can otherwise block the entire EPG refresh indefinitely.
+# Apply a bounded default to requests.get while preserving explicit timeouts.
+import requests
+import time as _request_time
+_original_requests_get = requests.get
+def _requests_get_with_timeout(*args, **kwargs):
+    kwargs.setdefault("timeout", (5, 30))
+    url = str(args[0]) if args else str(kwargs.get("url", ""))
+    is_epg_provider = "live.tvspielfilm.de" in url
+    started = _request_time.monotonic()
+    if is_epg_provider:
+        print(f"[EPG] HTTP start pid={os.getpid()} url={url}", flush=True)
+    try:
+        response = _original_requests_get(*args, **kwargs)
+    except Exception as exc:
+        if is_epg_provider:
+            elapsed = _request_time.monotonic() - started
+            print(f"[EPG] HTTP failed pid={os.getpid()} elapsed={elapsed:.1f}s error={type(exc).__name__}: {exc}", flush=True)
+        raise
+    if is_epg_provider:
+        elapsed = _request_time.monotonic() - started
+        print(f"[EPG] HTTP done pid={os.getpid()} status={response.status_code} elapsed={elapsed:.1f}s", flush=True)
+    return response
+requests.get = _requests_get_with_timeout
+
+# Vavoo's live resolver uses requests.post without timeouts. Bound those calls
+# too, and log only destination hosts/status (never signed URLs or headers).
+_original_requests_post = requests.post
+def _requests_post_with_timeout(*args, **kwargs):
+    kwargs.setdefault("timeout", (5, 30))
+    url = str(args[0]) if args else str(kwargs.get("url", ""))
+    is_stream_resolver = "dezor.net" in url or "kool.to" in url
+    started = _request_time.monotonic()
+    try:
+        response = _original_requests_post(*args, **kwargs)
+    except Exception as exc:
+        if is_stream_resolver:
+            elapsed = _request_time.monotonic() - started
+            from urllib.parse import urlsplit
+            print(f"[STREAM] resolver request failed host={urlsplit(url).hostname} elapsed={elapsed:.1f}s error={type(exc).__name__}: {exc}", flush=True)
+        raise
+    if is_stream_resolver:
+        elapsed = _request_time.monotonic() - started
+        from urllib.parse import urlsplit
+        print(f"[STREAM] resolver response host={urlsplit(url).hostname} status={response.status_code} elapsed={elapsed:.1f}s", flush=True)
+    return response
+requests.post = _requests_post_with_timeout
+
+# VXParser's Vavoo client uses requests.Session.request directly, bypassing
+# the module-level get/post wrappers above. Bound those requests as well.
+_original_session_request = requests.sessions.Session.request
+def _session_request_with_timeout(self, method, url, **kwargs):
+    kwargs.setdefault("timeout", (5, 30))
+    target = str(url)
+    from urllib.parse import urlsplit
+    host = urlsplit(target).hostname or "unknown"
+    is_vavoo_request = any(domain in host for domain in ("vavoo.to", "kool.to", "dezor.net", "oha.to", "rokkr.net"))
+    started = _request_time.monotonic()
+    try:
+        response = _original_session_request(self, method, url, **kwargs)
+    except Exception as exc:
+        if is_vavoo_request:
+            elapsed = _request_time.monotonic() - started
+            print(f"[STREAM] session request failed host={host} method={method} elapsed={elapsed:.1f}s error={type(exc).__name__}: {exc}", flush=True)
+        raise
+    if is_vavoo_request:
+        elapsed = _request_time.monotonic() - started
+        print(f"[STREAM] session response host={host} method={method} status={response.status_code} elapsed={elapsed:.1f}s", flush=True)
+    return response
+requests.sessions.Session.request = _session_request_with_timeout
 
 # The upstream playlist builder derives its public host from the container NIC.
 # Force loopback: DebridUI rewrites these URLs to its signed public proxy routes.
@@ -65,17 +142,26 @@ video.port = int(common.get_setting("server_port"))
 # services directly triggers an upstream circular-import failure.
 import api
 import services
+import utils.vavoo as vavoo
+from urllib.parse import urlsplit
 
-# The upstream API's legacy service launcher is commented out. Start only
-# VAVOO LiveTV list refresh and EPG refresh; no unrelated VOD/site scraping.
-
-background = [
-    Process(target=services.loop_m3u8, name="vxparser-vavoo-m3u-refresh"),
-    Process(target=services.loop_epg, name="vxparser-epg-refresh"),
-]
-for process in background:
-    process.start()
-    print(f"[vxparser] Started {process.name} (pid={process.pid})", flush=True)
+# Log the status of Xtream playlist/live requests without recording credentials
+# or full upstream URLs.
+@api.app.middleware("http")
+async def _debridui_stream_request_log(request, call_next):
+    path = request.url.path
+    if path == "/get.php" or path.startswith("/live/"):
+        response = await call_next(request)
+        if path.startswith("/live/"):
+            parts = path.strip("/").split("/")
+            stream_id = parts[-1].rsplit(".", 1)[0] if parts else "unknown"
+            location = response.headers.get("location", "")
+            target_host = urlsplit(location).hostname if location else None
+            print(f"[STREAM] live response id={stream_id} status={response.status_code} target_host={target_host or 'none'}", flush=True)
+        else:
+            print(f"[STREAM] playlist response status={response.status_code}", flush=True)
+        return response
+    return await call_next(request)
 
 import uvicorn
 port = int(common.get_setting("server_port"))
