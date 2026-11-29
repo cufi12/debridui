@@ -91,5 +91,11 @@ async def debridui_refresh():
         return {"success": True, "status": "running"}
     _refresh_state = "running"
     worker = threading.Thread(target=_run_refresh_pipeline, name="vxparser-sequential-refresh", daemon=True)
-    worker.start()
+    try:
+        worker.start()
+    except Exception as exc:
+        _refresh_state = "failed"
+        _refresh_lock.release()
+        print(f"[vxparser] Could not start refresh worker: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=500, detail="Refresh worker could not be started.") from exc
     return {"success": True, "status": "started"}
