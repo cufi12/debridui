@@ -166,6 +166,7 @@ function VXParserSettings() {
     const [values, setValues] = useState<Record<string, string>>({});
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
     const [message, setMessage] = useState("");
     const [playlistUrl, setPlaylistUrl] = useState("");
     const [playlistExpiresAt, setPlaylistExpiresAt] = useState("");
@@ -223,6 +224,8 @@ function VXParserSettings() {
     }
 
     async function refreshSources() {
+        if (refreshing) return;
+        setRefreshing(true);
         setMessage("VXParser-Datenaktualisierung wird gestartet…");
         try {
             const response = await fetch("/api/iptv/vxparser/refresh", { method: "POST" });
@@ -250,6 +253,8 @@ function VXParserSettings() {
             setMessage("Der Refresh läuft länger als erwartet und ist noch nicht als erfolgreich bestätigt. Bitte nicht erneut starten.");
         } catch (error) {
             setMessage(error instanceof Error ? error.message : "Aktualisierung fehlgeschlagen.");
+        } finally {
+            setRefreshing(false);
         }
     }
 
@@ -305,8 +310,8 @@ function VXParserSettings() {
                     die vollständige Einstellungsliste hier.
                 </p>
             )}
-            <Button onClick={refreshSources} variant="outline" className="w-full">
-                VXParser-Senderdaten aktualisieren
+            <Button onClick={refreshSources} variant="outline" className="w-full" disabled={refreshing}>
+                {refreshing ? "VXParser aktualisiert…" : "VXParser-Senderdaten aktualisieren"}
             </Button>
             <Button onClick={createPlaylist} variant="outline" className="w-full">
                 M3U-Playlist-Link erstellen
