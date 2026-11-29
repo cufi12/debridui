@@ -92,7 +92,34 @@ async def _diagnose_live_sources():
                 link = await api.live("debridui", "pass", str(row["id"]), "m3u8")
                 host = urlsplit(link).hostname if link else None
                 scheme = urlsplit(link).scheme if link else None
-                print(f"[STREAM] live endpoint id={row['id']} resolved={bool(link)} scheme={scheme or 'none'} host={host or 'none'}", flush=True)
+                print(
+                    f"[STREAM] live endpoint id={row['id']} resolved={bool(link)} "
+                    f"scheme={scheme or 'none'} host={host or 'none'} "
+                    f"has_user_agent_directive={bool(link and '|User-Agent=' in link)}",
+                    flush=True,
+                )
+                import requests
+                try:
+                    with requests.get(
+                        f"http://127.0.0.1:8080/live/debridui/pass/{int(row['id'])}.m3u8",
+                        allow_redirects=False,
+                        stream=True,
+                        timeout=(5, 20),
+                    ) as local_live:
+                        local_location = local_live.headers.get("location", "")
+                        local_host = urlsplit(local_location).hostname if local_location else None
+                        print(
+                            f"[STREAM] local live route id={row['id']} status={local_live.status_code} "
+                            f"target_host={local_host or 'none'} "
+                            f"has_user_agent_directive={'|User-Agent=' in local_location}",
+                            flush=True,
+                        )
+                except Exception as local_error:
+                    print(
+                        f"[STREAM] local live route id={row['id']} failed "
+                        f"error={type(local_error).__name__}: {local_error}",
+                        flush=True,
+                    )
                 if link and scheme in ("http", "https"):
                     # Probe only the first kilobyte of the resolved HLS source.
                     # This verifies upstream delivery without logging signed URLs
