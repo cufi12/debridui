@@ -78,9 +78,14 @@ applied and verified only on the isolated Neon branch
 production branch. Existing authentication/session tables were not modified.
 
 A GitHub Actions workflow (`.github/workflows/vxparser-refresh.yml`) is
-configured for every six hours and manual dispatch. It calls the existing
-DebridUI refresh endpoint; the actual VxParser process still runs in the
-Docker service, not on the GitHub runner. Configure these two repository
+prepared for a six-hour schedule and manual dispatch. While this remains a
+feature branch, it can be tested via **Run workflow** by selecting this branch.
+GitHub only activates scheduled workflows from the repository's default
+branch; recurring runs therefore will not start until this workflow is
+reviewed and merged into the default branch. Do not merge it solely to enable
+the schedule before the test-service flow has been validated. It calls the
+existing DebridUI refresh endpoint; the actual VxParser process still runs in
+the Docker service, not on the GitHub runner. Configure these two repository
 Actions secrets before enabling scheduled refreshes:
 
 - `VXPARSER_REFRESH_URL`: the full HTTPS URL ending in
