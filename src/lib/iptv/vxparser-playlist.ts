@@ -52,7 +52,8 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
         }
     }
 
-    const safeEpgUrl = m3uAttribute(epgUrl);\n    const lines = [safeEpgUrl ? `#EXTM3U url-tvg="${safeEpgUrl}" x-tvg-url="${safeEpgUrl}"` : "#EXTM3U"];
+    const safeEpgUrl = m3uAttribute(epgUrl);
+    const lines = [safeEpgUrl ? `#EXTM3U url-tvg="${safeEpgUrl}" x-tvg-url="${safeEpgUrl}"` : "#EXTM3U"];
     for (const stream of streams) {
         const streamId = String(stream.stream_id ?? "").trim();
         const name = m3uAttribute(stream.name);
