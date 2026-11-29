@@ -102,6 +102,17 @@ Neon metadata is not a substitute for the parser's SQLite files or live stream
 resolver. The Neon test branch remains isolated; no production database or
 service configuration was changed.
 
+## Refresh completion tracking
+
+A successful HTTP response from the refresh trigger means only that the worker was
+accepted, not that the refresh completed. The bridge therefore exposes
+`GET /debridui/refresh/status` with `running`, `succeeded`, or `failed`.
+DebridUI keeps the Neon run in `started` until a status poll confirms a terminal
+state. The settings page polls until completion, and the scheduled GitHub
+workflow does the same. A worker failure or lost in-memory state is recorded as
+failed; an accepted start is never counted as success. Automatic retries of the
+POST trigger are intentionally disabled to avoid duplicate refresh requests.
+
 ## Validation still required
 
 - Build and type-check this feature branch.
