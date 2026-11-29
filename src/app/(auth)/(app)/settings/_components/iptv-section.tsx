@@ -56,6 +56,11 @@ export function IPTVSettingsSection() {
                     disabled={!ready}
                     onChange={(event) => update({ playlistUrl: event.target.value })}
                 />
+                {settings.playlistUrl && (
+                    <Button type="button" variant="outline" size="sm" onClick={() => update({ playlistUrl: "" })} disabled={!ready}>
+                        Alte M3U-Adresse entfernen
+                    </Button>
+                )}
             </div>
             <div className="space-y-1.5">
                 <Label htmlFor="iptv-epg-url">EPG-URL (XMLTV)</Label>
@@ -67,6 +72,11 @@ export function IPTVSettingsSection() {
                     disabled={!ready}
                     onChange={(event) => update({ epgUrl: event.target.value })}
                 />
+                {settings.epgUrl && (
+                    <Button type="button" variant="outline" size="sm" onClick={() => update({ epgUrl: "" })} disabled={!ready}>
+                        Alte EPG-Adresse entfernen
+                    </Button>
+                )}
             </div>
             <div className="space-y-1.5">
                 <Label>Player</Label>
