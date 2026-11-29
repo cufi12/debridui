@@ -43,6 +43,12 @@ class UvicornServer(__import__("multiprocessing").Process):
     api_file.write_text(api_source.replace(marker, bootstrap + marker, 1), encoding="utf-8")
     print("[vxparser] Applied early UvicornServer import-cycle compatibility patch", flush=True)
 
+# Remove upstream hard-coded account defaults from the installed source before
+# common.check() can insert them into its SQLite settings database.
+from vxparser_sanitize import sanitize_embedded_credentials
+_common_file = Path(package_dir) / "utils" / "common.py"
+sanitize_embedded_credentials(_common_file)
+
 import utils.common as common
 
 common.check()
