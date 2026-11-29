@@ -26,7 +26,9 @@ export async function GET(request: NextRequest) {
         // Render may expose an internal bind origin in NextRequest; prefer its canonical public URL.
         const publicOrigin = process.env.RENDER_EXTERNAL_URL || request.nextUrl.origin;
         const prefix = new URL(`/api/iptv/vxparser/stream/${token}/`, publicOrigin).toString();
-        const playlist = source.replaceAll("http://127.0.0.1:8080/", prefix).replaceAll("https://127.0.0.1:8080/", prefix);
+        const playlist = source
+            .replaceAll("http://127.0.0.1:8080/", prefix)
+            .replaceAll("https://127.0.0.1:8080/", prefix);
         return new Response(playlist, {
             headers: {
                 "Content-Type": "audio/x-mpegurl; charset=utf-8",
