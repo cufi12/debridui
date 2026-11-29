@@ -95,9 +95,10 @@ async def debridui_refresh():
     db_process = services.proc.get("db_p")
     playlist_process = services.proc.get("m3u8_p")
     if (db_process and db_process.is_alive()) or (playlist_process and playlist_process.is_alive()):
-        _refresh_state = "running"
+        _refresh_error = "A VxParser refresh process is already active outside the managed pipeline"
+        _refresh_state = "failed"
         _refresh_lock.release()
-        return {"success": True, "status": "running"}
+        raise HTTPException(status_code=409, detail="Ein nicht verwalteter VXParser-Prozess läuft bereits.")
     _refresh_error = None
     _refresh_state = "running"
     worker = threading.Thread(target=_run_refresh_pipeline, name="vxparser-sequential-refresh", daemon=True)
