@@ -84,7 +84,10 @@ export async function POST(request: Request) {
         const data = await response.json();
         if (!response.ok) {
             await updateRun(runId, "failed", startedAt, `upstream_http_${response.status}`);
-            return NextResponse.json(data, { status: response.status, headers: { "Cache-Control": "no-store" } });
+            return NextResponse.json(
+                { error: data.detail || data.error || "VXParser konnte den Refresh nicht starten." },
+                { status: response.status, headers: { "Cache-Control": "no-store" } }
+            );
         }
         if (data.status !== "started" && data.status !== "running") {
             await updateRun(runId, "failed", startedAt, "unexpected_upstream_status");
