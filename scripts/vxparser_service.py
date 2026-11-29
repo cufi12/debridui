@@ -108,6 +108,29 @@ def _requests_post_with_timeout(*args, **kwargs):
     return response
 requests.post = _requests_post_with_timeout
 
+# VXParser's Vavoo client uses requests.Session.request directly, bypassing
+# the module-level get/post wrappers above. Bound those requests as well.
+_original_session_request = requests.sessions.Session.request
+def _session_request_with_timeout(self, method, url, **kwargs):
+    kwargs.setdefault("timeout", (5, 30))
+    target = str(url)
+    from urllib.parse import urlsplit
+    host = urlsplit(target).hostname or "unknown"
+    is_vavoo_request = any(domain in host for domain in ("vavoo.to", "kool.to", "dezor.net", "oha.to", "rokkr.net"))
+    started = _request_time.monotonic()
+    try:
+        response = _original_session_request(self, method, url, **kwargs)
+    except Exception as exc:
+        if is_vavoo_request:
+            elapsed = _request_time.monotonic() - started
+            print(f"[STREAM] session request failed host={host} method={method} elapsed={elapsed:.1f}s error={type(exc).__name__}: {exc}", flush=True)
+        raise
+    if is_vavoo_request:
+        elapsed = _request_time.monotonic() - started
+        print(f"[STREAM] session response host={host} method={method} status={response.status_code} elapsed={elapsed:.1f}s", flush=True)
+    return response
+requests.sessions.Session.request = _session_request_with_timeout
+
 # The upstream playlist builder derives its public host from the container NIC.
 # Force loopback: DebridUI rewrites these URLs to its signed public proxy routes.
 import utils.video as video
