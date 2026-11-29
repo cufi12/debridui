@@ -119,4 +119,4 @@ async def debridui_refresh(payload: dict = Body(...)):
         _refresh_lock.release()
         print(f"[vxparser] Could not start refresh worker: {error}", flush=True)
         raise HTTPException(status_code=500, detail="Refresh worker could not be started.") from exc
-    return {"success": True, "status": "started"}
+    return {"success": True, "runId": run_id, "status": "started"}
