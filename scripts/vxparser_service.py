@@ -59,6 +59,16 @@ common.set_setting("server_service", "0")
 common.set_setting("serienstream_username", "")
 common.set_setting("serienstream_password", "")
 
+# Upstream EPG downloads use requests.get without a timeout. One stalled
+# provider request can otherwise block the entire EPG refresh indefinitely.
+# Apply a bounded default to requests.get while preserving explicit timeouts.
+import requests
+_original_requests_get = requests.get
+def _requests_get_with_timeout(*args, **kwargs):
+    kwargs.setdefault("timeout", (5, 30))
+    return _original_requests_get(*args, **kwargs)
+requests.get = _requests_get_with_timeout
+
 # The upstream playlist builder derives its public host from the container NIC.
 # Force loopback: DebridUI rewrites these URLs to its signed public proxy routes.
 import utils.video as video
