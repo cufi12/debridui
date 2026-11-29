@@ -155,6 +155,7 @@ async def _diagnose_live_sources():
 def _diagnose_generated_playlist():
     """Inspect the actual Xtream M3U output and verify proxy-rewrite coverage."""
     import re
+    import requests
     try:
         response = requests.get(
             "http://127.0.0.1:8080/get.php?username=debridui&password=pass&type=m3u_plus&output=hls",
