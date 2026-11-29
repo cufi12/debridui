@@ -61,6 +61,8 @@ async def _run_refresh_pipeline(run_id):
         # have been populated. Log only channel IDs and destination hostnames.
         await _diagnose_live_sources()
 
+        await asyncio.to_thread(_diagnose_generated_playlist)
+
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
     except asyncio.CancelledError:
@@ -148,6 +150,41 @@ async def _diagnose_live_sources():
                 print(f"[STREAM] live endpoint id={row['id']} failed error={type(exc).__name__}: {exc}", flush=True)
     except Exception as exc:
         print(f"[STREAM] post-refresh check unavailable error={type(exc).__name__}: {exc}", flush=True)
+
+
+def _diagnose_generated_playlist():
+    """Inspect the actual Xtream M3U output and verify proxy-rewrite coverage."""
+    import re
+    try:
+        response = requests.get(
+            "http://127.0.0.1:8080/get.php?username=debridui&password=pass&type=m3u_plus&output=hls",
+            timeout=(5, 20),
+        )
+        body = response.text.lstrip("\ufeff").lstrip()
+        lines = [line.strip() for line in body.splitlines()]
+        extinf_count = sum(line.startswith("#EXTINF:") for line in lines)
+        urls = [line for line in lines if line.startswith(("http://", "https://"))]
+        private_origin = re.compile(
+            r"https?://(?:localhost|127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|"
+            r"192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?::8080)/",
+            re.IGNORECASE,
+        )
+        rewritable = sum(bool(private_origin.search(url)) for url in urls)
+        remaining_after_rewrite = sum(
+            bool(private_origin.search(private_origin.sub("https://example.invalid/api/stream/", url)))
+            for url in urls
+        )
+        print(
+            f"[STREAM] generated playlist probe status={response.status_code} "
+            f"extinf={extinf_count} stream_urls={len(urls)} "
+            f"rewritable_origins={rewritable} remaining_private_after_rewrite={remaining_after_rewrite}",
+            flush=True,
+        )
+        if response.status_code != 200 or not body.startswith("#EXTM3U") or extinf_count == 0:
+            print("[STREAM] generated playlist validation failed", flush=True)
+    except Exception as exc:
+        print(f"[STREAM] generated playlist probe failed error={type(exc).__name__}: {exc}", flush=True)
+
 
 @app.on_event("startup")
 async def _restore_empty_channel_catalog():
