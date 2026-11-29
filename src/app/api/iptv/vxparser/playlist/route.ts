@@ -27,13 +27,13 @@ export async function GET(request: NextRequest) {
         // Playlist stream URLs must be reachable from outside the Render container.
         // Rewrite loopback and RFC1918 VXParser origins to this authenticated public proxy.
         const publicOrigin = process.env.RENDER_EXTERNAL_URL || request.nextUrl.origin;
-        const prefix = new URL(`/api/iptv/vxparser/stream/${token}/`, publicOrigin).toString();
-        const privateVxParserOrigin = /https?:\\/\\/(?:localhost|127(?:\\.\\d{1,3}){3}|10(?:\\.\\d{1,3}){3}|192\\.168(?:\\.\\d{1,3}){2}|172\\.(?:1[6-9]|2\\d|3[01])(?:\\.\\d{1,3}){2})(?::8080)\\//gi;
+        const prefix = new URL(`/api/iptv/vxparser/stream/\${token}/`, publicOrigin).toString();
+        const privateVxParserOrigin = /https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?::8080)\//gi;
         const playlist = source.replace(privateVxParserOrigin, prefix);
 
-        const lines = playlist.split(/\\r?\\n/);
+        const lines = playlist.split(/\r?\n/);
         const extinfCount = lines.filter((line) => line.trimStart().startsWith("#EXTINF:")).length;
-        const streamUrlCount = lines.filter((line) => /^https?:\\/\\//i.test(line.trim())).length;
+        const streamUrlCount = lines.filter((line) => /^https?:\/\//i.test(line.trim())).length;
         if (extinfCount === 0 || streamUrlCount === 0) {
             console.error("[vxparser] Generated M3U contains no playable channel entries", {
                 extinfCount,
