@@ -14,7 +14,11 @@ export async function POST(request: NextRequest) {
         // Render exposes the canonical public URL; request.nextUrl.origin can be the internal 0.0.0.0 bind address.
         const publicOrigin = process.env.RENDER_EXTERNAL_URL || request.nextUrl.origin;
         const url = new URL(`/api/iptv/vxparser/playlist/${token}`, publicOrigin);
-        return NextResponse.json({ url: url.toString(), expiresAt }, { headers: { "Cache-Control": "no-store" } });
+        const epgUrl = new URL(`/api/iptv/vxparser/epg/${token}`, publicOrigin);
+        return NextResponse.json(
+            { url: url.toString(), epgUrl: epgUrl.toString(), expiresAt },
+            { headers: { "Cache-Control": "no-store" } }
+        );
     } catch {
         return NextResponse.json(
             {
