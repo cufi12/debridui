@@ -25,10 +25,10 @@ async function fetchIPTVText(url: string): Promise<string> {
     for (let attempt = 0; attempt < attempts; attempt++) {
         let response: Response;
         try {
-            response = await fetch(
-                url.startsWith("/") ? url : \`/api/iptv/proxy?url=\${encodeURIComponent(url)}\`,
-                { method: "GET", cache: "no-store" }
-            );
+            const requestUrl = url.startsWith("/")
+                ? url
+                : "/api/iptv/proxy?url=" + encodeURIComponent(url);
+            response = await fetch(requestUrl, { method: "GET", cache: "no-store" });
         } catch (cause) {
             if (!isInternalVxParser || attempt === attempts - 1) throw cause;
             lastError = cause instanceof Error ? cause : new Error("VXParser ist noch nicht erreichbar.");
@@ -37,7 +37,7 @@ async function fetchIPTVText(url: string): Promise<string> {
         }
 
         if (!response.ok) {
-            let message = \`IPTV-Abruf fehlgeschlagen (HTTP \${response.status}).\`;
+            let message = "IPTV-Abruf fehlgeschlagen (HTTP " + response.status + ").";
             try {
                 const data = (await response.json()) as { error?: string };
                 if (data.error) message = data.error;
