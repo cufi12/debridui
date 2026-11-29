@@ -16,14 +16,19 @@ export async function GET(_request: Request, context: { params: Promise<{ token:
     }
 
     try {
-        const upstream = await fetch(
-            "http://127.0.0.1:8080/xmltv.php?username=debridui&password=pass",
-            { cache: "no-store", signal: AbortSignal.timeout(30000) }
-        );
+        const upstream = await fetch("http://127.0.0.1:8080/xmltv.php?username=debridui&password=pass", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(30000),
+        });
         if (!upstream.ok || !upstream.body) {
             console.warn("[vxparser] XMLTV endpoint unavailable", { status: upstream.status });
             return NextResponse.json(
-                { error: upstream.status === 404 ? "VXParser hat noch keine XMLTV-Datei erzeugt." : "VXParser-EPG ist nicht verfügbar." },
+                {
+                    error:
+                        upstream.status === 404
+                            ? "VXParser hat noch keine XMLTV-Datei erzeugt."
+                            : "VXParser-EPG ist nicht verfügbar.",
+                },
                 { status: upstream.status === 404 ? 404 : 502 }
             );
         }
