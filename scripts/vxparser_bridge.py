@@ -49,31 +49,27 @@ async def _run_refresh_pipeline(run_id):
             raise RuntimeError("VxParser did not create the database refresh process")
         await _wait_for_process(db_process, "database refresh", deadline)
 
-        # If Vavoo's HLS catalog is unavailable but its legacy live index
-        # populated signed channel URLs, use VXParser's supported TS mode
-        # rather than returning an empty live playlist.
+        # DebridUI's stream proxy and player consume HLS playlists. Never
+        # advertise VXParser's legacy signed TS URLs as .m3u8 streams: that
+        # produces a populated-looking playlist whose entries cannot play.
         connection = sqlite3.connect(common.db1, timeout=5)
         try:
             hls_count = connection.execute(
                 "SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != ''"
             ).fetchone()[0]
-            url_count = connection.execute(
-                "SELECT COUNT(*) FROM channel WHERE url IS NOT NULL AND url != ''"
-            ).fetchone()[0]
         finally:
             connection.close()
-        if hls_count == 0 and url_count > 0:
-            common.set_setting("xtream_codec", "t")
-            print(
-                f"[vxparser] HLS catalog empty; falling back to signed TS URLs "
-                f"for {url_count} legacy live channels",
-                flush=True,
+
+        # Keep VXParser in HLS mode even when the upstream catalog is empty.
+        # This is fail-closed: a Vavoo catalog outage must not silently switch
+        # the public playlist to a different, incompatible transport.
+        common.set_setting("xtream_codec", "h")
+        if hls_count == 0:
+            raise RuntimeError(
+                "Vavoo hat keine HLS-Live-Daten geliefert; "
+                "TS-Fallback wird für DebridUI nicht als HLS ausgegeben."
             )
-        elif hls_count > 0:
-            common.set_setting("xtream_codec", "h")
-            print(f"[vxparser] HLS catalog ready with {hls_count} live channels", flush=True)
-        else:
-            print("[vxparser] No live channels found in either HLS or legacy catalog", flush=True)
+        print(f"[vxparser] HLS catalog ready with {hls_count} live channels", flush=True)
 
         # sky_m3u8 reads and updates the same channel SQLite database as
         # sky_dbfill, so it must only start after the DB fill has completed.
