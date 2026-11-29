@@ -60,8 +60,8 @@ export async function POST(request: Request) {
         }
     }
 
-    let runId: number | undefined;
-    let startedAt = new Date();
+    let runId: number;
+    let startedAt: Date;
     try {
         const [run] = await db
             .insert(vxparserRefreshRuns)
