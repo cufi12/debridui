@@ -66,23 +66,44 @@ parser durable and could break startup or refresh jobs. The correct first
 persistence layer for the parser itself is a persistent disk mounted at the
 VxParser data directory on its Docker service.
 
-Neon can be used separately for DebridUI-owned control-plane data such as
-refresh history, last-success timestamps, checksums, and future per-link
-revocation metadata. Those records should be added through Drizzle migrations
-and tested on an isolated Neon branch. They must not be treated as a substitute
-for the parser's SQLite files or the live stream resolver. No Neon schema
-migration is included or applied by this feature branch.
+Neon is used separately for DebridUI-owned control-plane metadata. This branch
+adds a small `vxparser_refresh_runs` table containing only refresh status,
+source, timestamps, duration, and a bounded error code. It never stores playlist
+contents, stream URLs, credentials, tokens, or user/session data. The refresh
+handler keeps at most the latest 50 runs.
 
-The isolated Neon test branch is a disposable schema-test environment. The
-existing DebridUI test database and all authentication/session tables remain
-unchanged.
+The Drizzle migration is `drizzle/0007_vxparser_refresh_runs.sql`. It was
+applied and verified only on the isolated Neon branch
+`vxparser-persistence-test`; no migration was run against the default or
+production branch. Existing authentication/session tables were not modified.
+
+A GitHub Actions workflow (`.github/workflows/vxparser-refresh.yml`) is
+configured for every six hours and manual dispatch. It calls the existing
+DebridUI refresh endpoint; the actual VxParser process still runs in the
+Docker service, not on the GitHub runner. Configure these two repository
+Actions secrets before enabling scheduled refreshes:
+
+- `VXPARSER_REFRESH_URL`: the full HTTPS URL ending in
+  `/api/iptv/vxparser/refresh` for the intended VXParser service.
+- `VXPARSER_REFRESH_SECRET`: a new random secret (at least 32 characters),
+  also configured as the service environment variable with the same name.
+
+The endpoint accepts this bearer secret for automation and retains the
+existing signed-in administrator flow. The workflow retries requests to allow
+a free Render service to wake from sleep. GitHub Actions does not host the
+stream resolver or replace the VxParser SQLite runtime.
+
+Neon metadata is not a substitute for the parser's SQLite files or live stream
+resolver. The Neon test branch remains isolated; no production database or
+service configuration was changed.
 
 ## Validation still required
 
 - Build and type-check this feature branch.
 - Validate the Docker runtime on the isolated VXParser test service.
 - Verify settings load/save, M3U creation, playlist playback, and token rejection.
-- Add and test any Neon control-plane migration on an isolated Neon branch first.
+- Configure the two GitHub Actions secrets and the matching service secret, then
+  manually dispatch the scheduled refresh workflow against the isolated test service.
 - Review the upstream VxParser license and the effect of its settings/version
   initialization before any production release.
 
