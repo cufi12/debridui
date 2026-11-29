@@ -231,7 +231,8 @@ function VXParserSettings() {
             const response = await fetch("/api/iptv/vxparser/refresh", { method: "POST" });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || "Aktualisierung konnte nicht gestartet werden.");
-            if (!Number.isSafeInteger(data.runId)) throw new Error("Refresh-ID fehlt; Abschlussstatus kann nicht geprüft werden.");
+            if (!Number.isSafeInteger(data.runId))
+                throw new Error("Refresh-ID fehlt; Abschlussstatus kann nicht geprüft werden.");
 
             setMessage("VXParser aktualisiert Senderdaten und erstellt anschließend die M3U8-Playlist…");
             for (let attempt = 0; attempt < 500; attempt += 1) {
@@ -241,7 +242,8 @@ function VXParserSettings() {
                     { cache: "no-store" }
                 );
                 const statusData = await statusResponse.json();
-                if (!statusResponse.ok) throw new Error(statusData.error || "Refresh-Status konnte nicht geprüft werden.");
+                if (!statusResponse.ok)
+                    throw new Error(statusData.error || "Refresh-Status konnte nicht geprüft werden.");
                 if (statusData.status === "succeeded") {
                     setMessage("VXParser-Aktualisierung erfolgreich abgeschlossen. DB und M3U8-Playlist sind fertig.");
                     return;
@@ -250,7 +252,9 @@ function VXParserSettings() {
                     throw new Error("VXParser-Aktualisierung fehlgeschlagen. Details stehen im Server-Log.");
                 }
             }
-            setMessage("Der Refresh läuft länger als erwartet und ist noch nicht als erfolgreich bestätigt. Bitte nicht erneut starten.");
+            setMessage(
+                "Der Refresh läuft länger als erwartet und ist noch nicht als erfolgreich bestätigt. Bitte nicht erneut starten."
+            );
         } catch (error) {
             setMessage(error instanceof Error ? error.message : "Aktualisierung fehlgeschlagen.");
         } finally {
