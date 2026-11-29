@@ -1,0 +1,36 @@
+name: VXParser test refresh (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vxparser-test-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate refresh configuration
+        env:
+          VXPARSER_REFRESH_URL: ${{ secrets.VXPARSER_REFRESH_URL }}
+          VXPARSER_REFRESH_SECRET: ${{ secrets.VXPARSER_REFRESH_SECRET }}
+        run: |
+          test -n "$VXPARSER_REFRESH_URL" || { echo "::error::Missing VXPARSER_REFRESH_URL repository secret"; exit 1; }
+          test -n "$VXPARSER_REFRESH_SECRET" || { echo "::error::Missing VXPARSER_REFRESH_SECRET repository secret"; exit 1; }
+
+      - name: Trigger VXParser test refresh
+        env:
+          VXPARSER_REFRESH_URL: ${{ secrets.VXPARSER_REFRESH_URL }}
+          VXPARSER_REFRESH_SECRET: ${{ secrets.VXPARSER_REFRESH_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 8 --retry-all-errors --retry-delay 20 \
+            --connect-timeout 20 --max-time 60 \
+            -X POST "$VXPARSER_REFRESH_URL" \
+            -H "Authorization: Bearer $VXPARSER_REFRESH_SECRET" \
+            -H "Cache-Control: no-store"
