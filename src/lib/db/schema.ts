@@ -130,6 +130,24 @@ export const searchHistory = pgTable(
     ]
 );
 
+// VXParser refresh metadata only. Playlist bodies, credentials, stream URLs and user data
+// deliberately stay out of this operational table.
+export const vxparserRefreshRuns = pgTable(
+    "vxparser_refresh_runs",
+    {
+        id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+        status: text("status", { enum: ["started", "succeeded", "failed"] }).notNull(),
+        source: text("source", { enum: ["admin", "github_actions"] }).notNull(),
+        startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+        finishedAt: timestamp("finished_at", { withTimezone: true }),
+        durationMs: integer("duration_ms"),
+        itemCount: integer("item_count"),
+        errorCode: text("error_code"),
+        createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [index("vxparser_refresh_runs_created_idx").on(table.createdAt.desc())]
+);
+
 // Relations
 export const userRelations = relations(user, ({ many, one }) => ({
     userAccounts: many(userAccounts),
