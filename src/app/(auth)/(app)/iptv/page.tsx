@@ -170,18 +170,16 @@ export default function IPTVPage() {
     }, [channels, filter, favorites, channelSearch]);
     const groupedChannels = useMemo(() => {
         const labels = [
-            { name: "Albanien (AL)", terms: ["alban", "shqip", "albania"], codes: ["AL"] },
-            { name: "Deutschland (DE)", terms: ["german", "deutsch", "germany", "deu", "deutschland"], codes: ["DE"] },
-            { name: "Schweiz (CH)", terms: ["schweiz", "swiss", "suisse", "svizzera", "switzerland"], codes: ["CH"] },
-            { name: "Österreich (AT)", terms: ["austria", "österreich", "osterreich"], codes: ["AT"] },
-            { name: "Turkish", terms: ["turk", "türk", "turkiye", "türkiye"], codes: [] },
+            { name: "Albanisch", terms: ["alban", "shqip", "albania"], codes: ["AL"] },
+            { name: "German", terms: ["german", "deutsch", "germany", "deu", "deutschland"], codes: ["DE"] },
+            { name: "Schweiz", terms: ["schweiz", "swiss", "suisse", "svizzera", "switzerland"], codes: ["CH"] },
+            { name: "Türkisch", terms: ["turk", "türk", "turkiye", "türkiye"], codes: [] },
         ];
         const groups = new Map<string, IPTVChannel[]>();
         for (const label of labels) groups.set(label.name, []);
-        const other: IPTVChannel[] = [];
         for (const channel of visible) {
             const groupValue = (channel.group || "").trim().toLocaleUpperCase("de");
-            const groupCode = groupValue.match(/(?:^|[^A-Z0-9])(AL|DE|CH|AT)(?=$|[^A-Z0-9])/)?.[1];
+            const groupCode = groupValue.match(/(?:^|[^A-Z0-9])(AL|DE|CH)(?=$|[^A-Z0-9])/)?.[1];
             const searchable = [channel.group, channel.name, channel.tvgId || "", channel.countryCode || ""]
                 .join(" ")
                 .toLocaleLowerCase("de");
@@ -194,10 +192,14 @@ export default function IPTVPage() {
                         label.terms.some((term) => searchable.includes(term)) ||
                         (label.codes || []).some(hasCountryCode)
                 );
-            if (match) groups.get(match.name)?.push(channel);
-            else other.push(channel);
+            if (match) {
+                groups.get(match.name)?.push(channel);
+                continue;
+            }
+            const providerGroup = (channel.group || "").trim() || "Weitere Sender";
+            if (!groups.has(providerGroup)) groups.set(providerGroup, []);
+            groups.get(providerGroup)?.push(channel);
         }
-        if (other.length) groups.set("Weitere Sender", other);
         return Array.from(groups.entries()).filter(([, items]) => items.length > 0);
     }, [visible]);
 
