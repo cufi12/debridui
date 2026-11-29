@@ -24,6 +24,15 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
     if (!token || !verifyVxParserToken(token) || !upstreamPath.length) {
         return NextResponse.json({ error: "Ungültiger oder fehlender Playlist-Zugriff." }, { status: 401 });
     }
+    // The signed token is only a stream capability. Never expose the bridge's
+    // management/configuration endpoints through this public proxy.
+    if (
+        !["live", "movie", "series"].includes(upstreamPath[0]) ||
+        upstreamPath.length !== 4 ||
+        !/\.m3u8$/i.test(upstreamPath[3])
+    ) {
+        return NextResponse.json({ error: "Nicht unterstützter Stream-Pfad." }, { status: 404 });
+    }
 
     const safePath = upstreamPath.map((part) => encodeURIComponent(part)).join("/");
     const streamId = upstreamPath[upstreamPath.length - 1] || "unknown";
