@@ -25,9 +25,7 @@ async function fetchIPTVText(url: string): Promise<string> {
     for (let attempt = 0; attempt < attempts; attempt++) {
         let response: Response;
         try {
-            const requestUrl = url.startsWith("/")
-                ? url
-                : "/api/iptv/proxy?url=" + encodeURIComponent(url);
+            const requestUrl = url.startsWith("/") ? url : "/api/iptv/proxy?url=" + encodeURIComponent(url);
             response = await fetch(requestUrl, { method: "GET", cache: "no-store" });
         } catch (cause) {
             if (!isInternalVxParser || attempt === attempts - 1) throw cause;
@@ -45,11 +43,7 @@ async function fetchIPTVText(url: string): Promise<string> {
                 // Keep the HTTP status message when the response is not JSON.
             }
             const error = new Error(message);
-            if (
-                !isInternalVxParser ||
-                ![409, 502, 503].includes(response.status) ||
-                attempt === attempts - 1
-            ) {
+            if (!isInternalVxParser || ![409, 502, 503].includes(response.status) || attempt === attempts - 1) {
                 throw error;
             }
             lastError = error;
@@ -96,9 +90,8 @@ export default function IPTVPage() {
         try {
             const config = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") as IPTVConfig;
             const legacyPlaylist = config.playlistUrl === "/api/iptv/playlist";
-            const initialPlaylist = !config.playlistUrl || legacyPlaylist
-                ? "/api/iptv/vxparser/playlist"
-                : config.playlistUrl;
+            const initialPlaylist =
+                !config.playlistUrl || legacyPlaylist ? "/api/iptv/vxparser/playlist" : config.playlistUrl;
             setPlaylistUrl(initialPlaylist);
             setEpgUrl(config.epgUrl || "");
             autoLoadUrlRef.current = initialPlaylist;
@@ -252,7 +245,11 @@ export default function IPTVPage() {
     }
 
     async function loadPlaylist() {
-        if (!/^https?:\/\//i.test(playlistUrl.trim()) && playlistUrl.trim() !== "/api/iptv/playlist" && playlistUrl.trim() !== "/api/iptv/vxparser/playlist") {
+        if (
+            !/^https?:\/\//i.test(playlistUrl.trim()) &&
+            playlistUrl.trim() !== "/api/iptv/playlist" &&
+            playlistUrl.trim() !== "/api/iptv/vxparser/playlist"
+        ) {
             setError("Bitte eine gültige M3U-URL eingeben.");
             return;
         }
@@ -358,8 +355,8 @@ export default function IPTVPage() {
         <div className="mx-auto w-full max-w-6xl space-y-4 pb-16">
             <PageHeader icon={Tv} title="IPTV" description="Live-TV aus deiner M3U-Playlist" />
             <p className="text-xs text-muted-foreground">
-                Standardmässig wird die lokale Vavoo-/VXParser-Playlist geladen. Die Sender und Provider-Gruppen
-                stammen aus deiner VXParser-Datenbank. Eigene autorisierte M3U-Quellen kannst du weiterhin eintragen.
+                Standardmässig wird die lokale Vavoo-/VXParser-Playlist geladen. Die Sender und Provider-Gruppen stammen
+                aus deiner VXParser-Datenbank. Eigene autorisierte M3U-Quellen kannst du weiterhin eintragen.
             </p>
             {!channels.length && (
                 <section className="rounded-lg border border-border/60 p-4 space-y-3">
