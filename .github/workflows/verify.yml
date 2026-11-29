@@ -6,7 +6,7 @@ concurrency:
 
 on:
   push:
-    branches: [main, staging, plugin-runtime-quickjs, feature/vxparser-neon-persistence]
+    branches: [main, staging, plugin-runtime-quickjs, feature/vxparser-neon-persistence, fix/vxparser-refresh-completion-status]
   pull_request:
     branches: [main, staging, feature/vxparser-m3u-builder, feature/vxparser-neon-persistence]
   workflow_dispatch:

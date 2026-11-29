@@ -102,6 +102,27 @@ Neon metadata is not a substitute for the parser's SQLite files or live stream
 resolver. The Neon test branch remains isolated; no production database or
 service configuration was changed.
 
+## Refresh completion tracking
+
+A successful HTTP response from the refresh trigger means only that the worker was
+accepted, not that the refresh completed. The bridge therefore accepts the Neon run ID on `POST /debridui/refresh` and
+exposes `GET /debridui/refresh/status?runId=...` with that same ID plus
+`running`, `succeeded`, or `failed`. Status is correlated per run, so a later
+refresh cannot overwrite the terminal state of an earlier one. A concurrent
+start is rejected with HTTP 409. Repeated POSTs carrying the same run ID are
+idempotent and return that run's existing state. If the initial HTTP request
+times out after the worker may already have accepted it, the Neon row remains
+pending while the matching status is reconciled. An idle result has a short
+startup grace period before it is classified as lost. The complete DB-fill plus playlist sequence is
+limited to 20 minutes; timed-out processes are terminated and reported failed.
+The settings page and scheduled workflow wait long enough to observe that
+bounded execution window.
+DebridUI keeps the Neon run in `started` until a status poll confirms a terminal
+state. The settings page polls until completion, and the scheduled GitHub
+workflow does the same. A worker failure or lost in-memory state is recorded as
+failed; an accepted start is never counted as success. Automatic retries of the
+POST trigger are intentionally disabled to avoid duplicate refresh requests.
+
 ## Validation still required
 
 - Build and type-check this feature branch.

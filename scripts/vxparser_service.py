@@ -44,10 +44,11 @@ common.set_setting("init", "1")
 common.set_setting("lang", "1")
 common.set_setting("server_host", "127.0.0.1")
 common.set_setting("server_port", str(int(os.getenv("VX_PARSER_PORT", "8080"))))
-# Keep upstream background refresh services enabled. Their defaults are five
-# days, but the initial timestamp is zero, so they perform the first refresh
-# immediately after startup and then repeat on the configured interval.
-common.set_setting("m3u8_service", "1")
+# The test service runs Vavoo channel DB fill and playlist generation as one
+# sequential refresh pipeline. Do not start the upstream M3U8 loop in parallel:
+# both paths write the same SQLite channel database.
+common.set_setting("m3u8_service", "0")
+# EPG uses its separate database and can continue on its normal interval.
 common.set_setting("epg_service", "1")
 common.set_setting("vod_service", "0")
 common.set_setting("server_service", "0")
@@ -66,11 +67,10 @@ video.port = int(common.get_setting("server_port"))
 import api
 import services
 
-# The upstream API's legacy service launcher is commented out. Start only
-# VAVOO LiveTV list refresh and EPG refresh; no unrelated VOD/site scraping.
-
+# Keep only EPG's independent background service. Channel DB fill and M3U8
+# generation are sequenced by the management bridge to avoid SQLite writers
+# racing against each other.
 background = [
-    Process(target=services.loop_m3u8, name="vxparser-vavoo-m3u-refresh"),
     Process(target=services.loop_epg, name="vxparser-epg-refresh"),
 ]
 for process in background:

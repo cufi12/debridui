@@ -2,13 +2,75 @@
 from fastapi import Body, HTTPException
 from api import app
 import utils.common as common
+import asyncio
 import services
+import threading
+import time
 
 PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
+
+_refresh_lock = threading.Lock()
+_refresh_runs = {}
+_refresh_tasks = {}
+
+
+def _set_refresh_result(run_id, status, error=None):
+    _refresh_runs[run_id] = {"status": status, "error": error}
+    while len(_refresh_runs) > 50:
+        _refresh_runs.pop(next(iter(_refresh_runs)))
+
+
+async def _wait_for_process(process, label, deadline):
+    """Wait within the shared refresh budget, then stop an overdue child process."""
+    await asyncio.to_thread(process.join, max(0, deadline - time.monotonic()))
+    if process.is_alive():
+        process.terminate()
+        await asyncio.to_thread(process.join, 10)
+        if process.is_alive():
+            process.kill()
+            await asyncio.to_thread(process.join, 5)
+        raise TimeoutError(f"VxParser {label} exceeded the 20-minute total refresh limit")
+    if process.exitcode != 0:
+        raise RuntimeError(f"VxParser {label} exited with code {process.exitcode}")
+
+
+async def _run_refresh_pipeline(run_id):
+    """Run channel DB fill, then playlist generation, never concurrently."""
+    try:
+        # Process creation stays on the FastAPI event-loop thread; only joins
+        # run in a helper thread, avoiding multiprocessing fork-from-thread hazards.
+        deadline = time.monotonic() + 20 * 60
+        services.handler("db_start")
+        db_process = services.proc.get("db_p")
+        if db_process is None:
+            raise RuntimeError("VxParser did not create the database refresh process")
+        await _wait_for_process(db_process, "database refresh", deadline)
+
+        # sky_m3u8 reads and updates the same channel SQLite database as
+        # sky_dbfill, so it must only start after the DB fill has completed.
+        services.handler("m3u8_start")
+        playlist_process = services.proc.get("m3u8_p")
+        if playlist_process is None:
+            raise RuntimeError("VxParser did not create the playlist process")
+        await _wait_for_process(playlist_process, "playlist generation", deadline)
+
+        _set_refresh_result(run_id, "succeeded")
+        print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
+    except asyncio.CancelledError:
+        _set_refresh_result(run_id, "failed", "Refresh worker was cancelled")
+        raise
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        _set_refresh_result(run_id, "failed", error)
+        print(f"[vxparser] Sequential refresh failed: {error}", flush=True)
+    finally:
+        _refresh_lock.release()
+
 
 @app.get("/debridui/health")
 async def debridui_health():
     return {"ok": True, "service": "vxparser"}
+
 
 @app.get("/debridui/config")
 async def debridui_get_config():
@@ -22,6 +84,7 @@ async def debridui_get_config():
         "sensitive": any(word in row["name"].lower() for word in ("password", "token", "apikey", "api_key", "secret")),
         "readOnly": row["name"] in PROTECTED_SETTINGS,
     } for row in rows]}
+
 
 @app.put("/debridui/config")
 async def debridui_update_config(payload: dict = Body(...)):
@@ -40,10 +103,40 @@ async def debridui_update_config(payload: dict = Body(...)):
         common.set_setting(name, str(value))
     return {"success": True, "updated": len(updates)}
 
+
+@app.get("/debridui/refresh/status")
+async def debridui_refresh_status(runId: int):
+    result = _refresh_runs.get(runId)
+    if result is None:
+        return {"success": True, "runId": runId, "status": "idle", "error": None}
+    return {"success": True, "runId": runId, **result}
+
+
 @app.post("/debridui/refresh")
-async def debridui_refresh():
-    running = services.proc.get("db_p")
-    if running and running.is_alive():
-        return {"success": True, "status": "running"}
-    services.handler("db_start")
-    return {"success": True, "status": "started"}
+async def debridui_refresh(payload: dict = Body(...)):
+    run_id = payload.get("runId")
+    if type(run_id) is not int or run_id <= 0:
+        raise HTTPException(status_code=400, detail="Eine gültige Refresh-ID ist erforderlich.")
+    # A repeated request for the same Neon run must never start a second worker.
+    existing = _refresh_runs.get(run_id)
+    if existing is not None:
+        return {"success": True, "runId": run_id, **existing}
+    if not _refresh_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Ein VXParser-Refresh läuft bereits.")
+    db_process = services.proc.get("db_p")
+    playlist_process = services.proc.get("m3u8_p")
+    if (db_process and db_process.is_alive()) or (playlist_process and playlist_process.is_alive()):
+        _refresh_lock.release()
+        raise HTTPException(status_code=409, detail="Ein nicht verwalteter VXParser-Prozess läuft bereits.")
+    _set_refresh_result(run_id, "running")
+    try:
+        task = asyncio.create_task(_run_refresh_pipeline(run_id), name=f"vxparser-refresh-{run_id}")
+        _refresh_tasks[run_id] = task
+        task.add_done_callback(lambda _task: _refresh_tasks.pop(run_id, None))
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        _set_refresh_result(run_id, "failed", error)
+        _refresh_lock.release()
+        print(f"[vxparser] Could not start refresh worker: {error}", flush=True)
+        raise HTTPException(status_code=500, detail="Refresh worker could not be started.") from exc
+    return {"success": True, "runId": run_id, "status": "started"}

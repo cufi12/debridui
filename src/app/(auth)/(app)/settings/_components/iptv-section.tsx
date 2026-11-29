@@ -166,6 +166,7 @@ function VXParserSettings() {
     const [values, setValues] = useState<Record<string, string>>({});
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
     const [message, setMessage] = useState("");
     const [playlistUrl, setPlaylistUrl] = useState("");
     const [playlistExpiresAt, setPlaylistExpiresAt] = useState("");
@@ -223,18 +224,41 @@ function VXParserSettings() {
     }
 
     async function refreshSources() {
-        setMessage("");
+        if (refreshing) return;
+        setRefreshing(true);
+        setMessage("VXParser-Datenaktualisierung wird gestartet…");
         try {
             const response = await fetch("/api/iptv/vxparser/refresh", { method: "POST" });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || "Aktualisierung konnte nicht gestartet werden.");
+            if (!Number.isSafeInteger(data.runId))
+                throw new Error("Refresh-ID fehlt; Abschlussstatus kann nicht geprüft werden.");
+
+            setMessage("VXParser aktualisiert Senderdaten und erstellt anschließend die M3U8-Playlist…");
+            for (let attempt = 0; attempt < 500; attempt += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 3000));
+                const statusResponse = await fetch(
+                    `/api/iptv/vxparser/refresh?runId=${encodeURIComponent(data.runId)}`,
+                    { cache: "no-store" }
+                );
+                const statusData = await statusResponse.json();
+                if (!statusResponse.ok)
+                    throw new Error(statusData.error || "Refresh-Status konnte nicht geprüft werden.");
+                if (statusData.status === "succeeded") {
+                    setMessage("VXParser-Aktualisierung erfolgreich abgeschlossen. DB und M3U8-Playlist sind fertig.");
+                    return;
+                }
+                if (statusData.status === "failed") {
+                    throw new Error("VXParser-Aktualisierung fehlgeschlagen. Details stehen im Server-Log.");
+                }
+            }
             setMessage(
-                data.status === "running"
-                    ? "Die VXParser-Daten werden bereits aktualisiert."
-                    : "VXParser-Datenaktualisierung wurde gestartet. Bitte etwas warten und danach den M3U-Link öffnen."
+                "Der Refresh läuft länger als erwartet und ist noch nicht als erfolgreich bestätigt. Bitte nicht erneut starten."
             );
         } catch (error) {
             setMessage(error instanceof Error ? error.message : "Aktualisierung fehlgeschlagen.");
+        } finally {
+            setRefreshing(false);
         }
     }
 
@@ -290,8 +314,8 @@ function VXParserSettings() {
                     die vollständige Einstellungsliste hier.
                 </p>
             )}
-            <Button onClick={refreshSources} variant="outline" className="w-full">
-                VXParser-Senderdaten aktualisieren
+            <Button onClick={refreshSources} variant="outline" className="w-full" disabled={refreshing}>
+                {refreshing ? "VXParser aktualisiert…" : "VXParser-Senderdaten aktualisieren"}
             </Button>
             <Button onClick={createPlaylist} variant="outline" className="w-full">
                 M3U-Playlist-Link erstellen
