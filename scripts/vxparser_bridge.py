@@ -11,6 +11,12 @@ _refresh_lock = threading.Lock()
 _refresh_runs = {}
 
 
+def _set_refresh_result(run_id, status, error=None):
+    _refresh_runs[run_id] = {"status": status, "error": error}
+    while len(_refresh_runs) > 50:
+        _refresh_runs.pop(next(iter(_refresh_runs)))
+
+
 def _run_refresh_pipeline(run_id):
     """Run channel DB fill, then playlist generation, never concurrently."""
     try:
@@ -32,11 +38,11 @@ def _run_refresh_pipeline(run_id):
         if playlist_process.exitcode != 0:
             raise RuntimeError(f"VxParser playlist generation exited with code {playlist_process.exitcode}")
 
-        _refresh_runs[run_id] = {"status": "succeeded", "error": None}
+        _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
-        _refresh_runs[run_id] = {"status": "failed", "error": error}
+        _set_refresh_result(run_id, "failed", error)
         print(f"[vxparser] Sequential refresh failed: {error}", flush=True)
     finally:
         _refresh_lock.release()
@@ -99,7 +105,7 @@ async def debridui_refresh(payload: dict = Body(...)):
     if (db_process and db_process.is_alive()) or (playlist_process and playlist_process.is_alive()):
         _refresh_lock.release()
         raise HTTPException(status_code=409, detail="Ein nicht verwalteter VXParser-Prozess läuft bereits.")
-    _refresh_runs[run_id] = {"status": "running", "error": None}
+    _set_refresh_result(run_id, "running")
     worker = threading.Thread(target=_run_refresh_pipeline, args=(run_id,), name="vxparser-sequential-refresh", daemon=True)
     try:
         worker.start()
