@@ -140,42 +140,6 @@ async def _debridui_stream_request_log(request, call_next):
         return response
     return await call_next(request)
 
-# Run a small, read-only startup smoke test against the first two stored HLS
-# channels. This exercises the same Vavoo resolver used by /live without
-# exposing the resulting signed playback URLs.
-def _diagnose_live_sources():
-    import sqlite3
-    try:
-        connection = sqlite3.connect(common.db1, timeout=5)
-        connection.row_factory = sqlite3.Row
-        rows = connection.execute(
-            "SELECT id, hls FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id LIMIT 2"
-        ).fetchall()
-        connection.close()
-        print(f"[STREAM] startup check found {len(rows)} HLS channel(s)", flush=True)
-        for row in rows:
-            try:
-                link = vavoo.resolve_link(row["hls"])
-                host = urlsplit(link).hostname if link else None
-                scheme = urlsplit(link).scheme if link else None
-                print(f"[STREAM] startup check id={row['id']} resolved={bool(link)} scheme={scheme or 'none'} host={host or 'none'}", flush=True)
-            except Exception as exc:
-                print(f"[STREAM] startup check id={row['id']} failed error={type(exc).__name__}: {exc}", flush=True)
-    except Exception as exc:
-        print(f"[STREAM] startup check unavailable error={type(exc).__name__}: {exc}", flush=True)
-
-stream_diagnostic = Process(target=_diagnose_live_sources, name="vxparser-stream-diagnostic")
-
-# Keep EPG and the read-only stream smoke test as independent background tasks.
-# Channel DB fill and M3U8 generation remain sequenced by the management bridge.
-background = [
-    Process(target=services.loop_epg, name="vxparser-epg-refresh"),
-    stream_diagnostic,
-]
-for process in background:
-    process.start()
-    print(f"[vxparser] Started {process.name} (pid={process.pid})", flush=True)
-
 import uvicorn
 port = int(common.get_setting("server_port"))
 print(f"[vxparser] Starting FastAPI bridge on 127.0.0.1:{port}", flush=True)
