@@ -99,7 +99,7 @@ async def _diagnose_live_sources():
                     flush=True,
                 )
                 import requests
-                try:
+                def _request_local_live():
                     with requests.get(
                         f"http://127.0.0.1:8080/live/debridui/pass/{int(row['id'])}.m3u8",
                         allow_redirects=False,
@@ -108,12 +108,15 @@ async def _diagnose_live_sources():
                     ) as local_live:
                         local_location = local_live.headers.get("location", "")
                         local_host = urlsplit(local_location).hostname if local_location else None
-                        print(
-                            f"[STREAM] local live route id={row['id']} status={local_live.status_code} "
-                            f"target_host={local_host or 'none'} "
-                            f"has_user_agent_directive={'|User-Agent=' in local_location}",
-                            flush=True,
-                        )
+                        return local_live.status_code, local_host, "|User-Agent=" in local_location
+                try:
+                    local_status, local_host, has_user_agent_directive = await asyncio.to_thread(_request_local_live)
+                    print(
+                        f"[STREAM] local live route id={row['id']} status={local_status} "
+                        f"target_host={local_host or 'none'} "
+                        f"has_user_agent_directive={has_user_agent_directive}",
+                        flush=True,
+                    )
                 except Exception as local_error:
                     print(
                         f"[STREAM] local live route id={row['id']} failed "
