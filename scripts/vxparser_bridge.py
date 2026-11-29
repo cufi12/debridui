@@ -91,6 +91,34 @@ async def _diagnose_live_sources():
                 host = urlsplit(link).hostname if link else None
                 scheme = urlsplit(link).scheme if link else None
                 print(f"[STREAM] live endpoint id={row['id']} resolved={bool(link)} scheme={scheme or 'none'} host={host or 'none'}", flush=True)
+                if link and scheme in ("http", "https"):
+                    # Probe only the first kilobyte of the resolved HLS source.
+                    # This verifies upstream delivery without logging signed URLs
+                    # or downloading an entire live stream.
+                    import requests
+                    probe_url = link.split("|", 1)[0]
+                    try:
+                        with requests.get(
+                            probe_url,
+                            headers={"Range": "bytes=0-1023", "User-Agent": "Mozilla/5.0"},
+                            stream=True,
+                            timeout=(5, 15),
+                        ) as response:
+                            first_chunk = next(response.iter_content(chunk_size=1024), b"")
+                            probe_host = urlsplit(response.url).hostname or "unknown"
+                            is_hls = first_chunk.lstrip().startswith(b"#EXTM3U")
+                            print(
+                                f"[STREAM] source probe id={row['id']} status={response.status_code} "
+                                f"host={probe_host} content_type={response.headers.get('content-type', 'unknown')} "
+                                f"bytes={len(first_chunk)} hls={is_hls}",
+                                flush=True,
+                            )
+                    except Exception as probe_error:
+                        print(
+                            f"[STREAM] source probe id={row['id']} failed "
+                            f"error={type(probe_error).__name__}: {probe_error}",
+                            flush=True,
+                        )
             except Exception as exc:
                 print(f"[STREAM] live endpoint id={row['id']} failed error={type(exc).__name__}: {exc}", flush=True)
     except Exception as exc:
