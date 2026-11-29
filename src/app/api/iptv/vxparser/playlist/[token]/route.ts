@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { verifyVxParserToken } from "@/lib/iptv/vxparser-token";
 import { createVxParserLivePlaylist } from "@/lib/iptv/vxparser-playlist";
+import { verifyVxParserToken } from "@/lib/iptv/vxparser-token";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
