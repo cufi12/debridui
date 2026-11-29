@@ -14,8 +14,14 @@ function isPrivateHost(hostname: string) {
         return false;
     }
     const [a, b] = parts;
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) ||
-        (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+    return (
+        a === 10 ||
+        a === 127 ||
+        a === 0 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168)
+    );
 }
 
 export async function GET(_request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
@@ -52,11 +58,17 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
         if (upstream.status >= 300 && upstream.status < 400) {
             const location = upstream.headers.get("location");
             if (!location) {
-                return NextResponse.json({ error: "VXParser hat eine unvollständige Stream-Weiterleitung geliefert." }, { status: 502 });
+                return NextResponse.json(
+                    { error: "VXParser hat eine unvollständige Stream-Weiterleitung geliefert." },
+                    { status: 502 }
+                );
             }
             const target = new URL(location, "http://127.0.0.1:8080");
             if (!["http:", "https:"].includes(target.protocol) || isPrivateHost(target.hostname)) {
-                return NextResponse.json({ error: "VXParser hat ein ungültiges Stream-Ziel geliefert." }, { status: 502 });
+                return NextResponse.json(
+                    { error: "VXParser hat ein ungültiges Stream-Ziel geliefert." },
+                    { status: 502 }
+                );
             }
             console.info("[vxparser] Stream proxy redirect", {
                 streamId,
