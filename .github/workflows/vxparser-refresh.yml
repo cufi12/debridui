@@ -28,9 +28,10 @@ jobs:
           VXPARSER_REFRESH_URL: ${{ secrets.VXPARSER_REFRESH_URL }}
           VXPARSER_REFRESH_SECRET: ${{ secrets.VXPARSER_REFRESH_SECRET }}
         run: |
+          # This POST starts an asynchronous refresh. Do not automatically retry
+          # after a timeout: the first request may already have started the job.
           curl --fail-with-body --silent --show-error \
-            --retry 8 --retry-all-errors --retry-delay 20 \
-            --connect-timeout 20 --max-time 60 \
+            --connect-timeout 20 --max-time 120 \
             -X POST "$VXPARSER_REFRESH_URL" \
             -H "Authorization: Bearer $VXPARSER_REFRESH_SECRET" \
             -H "Cache-Control: no-store"
