@@ -2,6 +2,7 @@
 from fastapi import Body, HTTPException
 from api import app
 import utils.common as common
+import asyncio
 import services
 import threading
 import time
@@ -18,29 +19,31 @@ def _set_refresh_result(run_id, status, error=None):
         _refresh_runs.pop(next(iter(_refresh_runs)))
 
 
-def _wait_for_process(process, label, deadline):
+async def _wait_for_process(process, label, deadline):
     """Wait within the shared refresh budget, then stop an overdue child process."""
-    process.join(timeout=max(0, deadline - time.monotonic()))
+    await asyncio.to_thread(process.join, max(0, deadline - time.monotonic()))
     if process.is_alive():
         process.terminate()
-        process.join(timeout=10)
+        await asyncio.to_thread(process.join, 10)
         if process.is_alive():
             process.kill()
-            process.join(timeout=5)
+            await asyncio.to_thread(process.join, 5)
         raise TimeoutError(f"VxParser {label} exceeded the 20-minute total refresh limit")
     if process.exitcode != 0:
         raise RuntimeError(f"VxParser {label} exited with code {process.exitcode}")
 
 
-def _run_refresh_pipeline(run_id):
+async def _run_refresh_pipeline(run_id):
     """Run channel DB fill, then playlist generation, never concurrently."""
     try:
+        # Process creation stays on the FastAPI event-loop thread; only joins
+        # run in a helper thread, avoiding multiprocessing fork-from-thread hazards.
         deadline = time.monotonic() + 20 * 60
         services.handler("db_start")
         db_process = services.proc.get("db_p")
         if db_process is None:
             raise RuntimeError("VxParser did not create the database refresh process")
-        _wait_for_process(db_process, "database refresh", deadline)
+        await _wait_for_process(db_process, "database refresh", deadline)
 
         # sky_m3u8 reads and updates the same channel SQLite database as
         # sky_dbfill, so it must only start after the DB fill has completed.
@@ -48,10 +51,13 @@ def _run_refresh_pipeline(run_id):
         playlist_process = services.proc.get("m3u8_p")
         if playlist_process is None:
             raise RuntimeError("VxParser did not create the playlist process")
-        _wait_for_process(playlist_process, "playlist generation", deadline)
+        await _wait_for_process(playlist_process, "playlist generation", deadline)
 
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
+    except asyncio.CancelledError:
+        _set_refresh_result(run_id, "failed", "Refresh worker was cancelled")
+        raise
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
         _set_refresh_result(run_id, "failed", error)
@@ -122,9 +128,8 @@ async def debridui_refresh(payload: dict = Body(...)):
         _refresh_lock.release()
         raise HTTPException(status_code=409, detail="Ein nicht verwalteter VXParser-Prozess läuft bereits.")
     _set_refresh_result(run_id, "running")
-    worker = threading.Thread(target=_run_refresh_pipeline, args=(run_id,), name="vxparser-sequential-refresh", daemon=True)
     try:
-        worker.start()
+        asyncio.create_task(_run_refresh_pipeline(run_id), name=f"vxparser-refresh-{run_id}")
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
         _set_refresh_result(run_id, "failed", error)
