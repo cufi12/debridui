@@ -231,7 +231,7 @@ function VXParserSettings() {
             if (!Number.isSafeInteger(data.runId)) throw new Error("Refresh-ID fehlt; Abschlussstatus kann nicht geprüft werden.");
 
             setMessage("VXParser aktualisiert Senderdaten und erstellt anschließend die M3U8-Playlist…");
-            for (let attempt = 0; attempt < 200; attempt += 1) {
+            for (let attempt = 0; attempt < 500; attempt += 1) {
                 await new Promise((resolve) => setTimeout(resolve, 3000));
                 const statusResponse = await fetch(
                     `/api/iptv/vxparser/refresh?runId=${encodeURIComponent(data.runId)}`,
