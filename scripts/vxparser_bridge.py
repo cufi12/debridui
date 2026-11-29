@@ -6,6 +6,9 @@ import asyncio
 import services
 import threading
 import time
+import sqlite3
+from urllib.parse import urlsplit
+import utils.vavoo as vavoo
 
 PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
 
@@ -54,6 +57,10 @@ async def _run_refresh_pipeline(run_id):
             raise RuntimeError("VxParser did not create the playlist process")
         await _wait_for_process(playlist_process, "playlist generation", deadline)
 
+        # Test the actual Vavoo resolver after the channel database and M3U
+        # have been populated. Log only channel IDs and destination hostnames.
+        await asyncio.to_thread(_diagnose_live_sources)
+
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
     except asyncio.CancelledError:
@@ -65,6 +72,54 @@ async def _run_refresh_pipeline(run_id):
         print(f"[vxparser] Sequential refresh failed: {error}", flush=True)
     finally:
         _refresh_lock.release()
+
+
+def _diagnose_live_sources():
+    try:
+        connection = sqlite3.connect(common.db1, timeout=5)
+        connection.row_factory = sqlite3.Row
+        rows = connection.execute(
+            "SELECT id, hls FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id LIMIT 3"
+        ).fetchall()
+        connection.close()
+        print(f"[STREAM] post-refresh check found {len(rows)} HLS channel(s)", flush=True)
+        for row in rows:
+            try:
+                link = vavoo.resolve_link(row["hls"])
+                host = urlsplit(link).hostname if link else None
+                scheme = urlsplit(link).scheme if link else None
+                print(f"[STREAM] resolver check id={row['id']} resolved={bool(link)} scheme={scheme or 'none'} host={host or 'none'}", flush=True)
+            except Exception as exc:
+                print(f"[STREAM] resolver check id={row['id']} failed error={type(exc).__name__}: {exc}", flush=True)
+    except Exception as exc:
+        print(f"[STREAM] post-refresh check unavailable error={type(exc).__name__}: {exc}", flush=True)
+
+
+@app.on_event("startup")
+async def _restore_empty_channel_catalog():
+    # Render's free web service has an ephemeral filesystem. After a restart
+    # the upstream SQLite channel catalog may be empty, so rebuild it once.
+    try:
+        connection = sqlite3.connect(common.db1, timeout=5)
+        count = connection.execute(
+            "SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != ''"
+        ).fetchone()[0]
+        connection.close()
+    except Exception as exc:
+        print(f"[vxparser] Could not inspect live channel catalog: {type(exc).__name__}: {exc}", flush=True)
+        return
+    if count:
+        print(f"[vxparser] Live channel catalog already contains {count} HLS channels", flush=True)
+        return
+    if not _refresh_lock.acquire(blocking=False):
+        print("[vxparser] Initial channel catalog refresh skipped: another refresh is active", flush=True)
+        return
+    run_id = -1
+    _set_refresh_result(run_id, "running")
+    task = asyncio.create_task(_run_refresh_pipeline(run_id), name="vxparser-initial-channel-refresh")
+    _refresh_tasks[run_id] = task
+    task.add_done_callback(lambda _task: _refresh_tasks.pop(run_id, None))
+    print("[vxparser] Empty live catalog detected; initial channel refresh started", flush=True)
 
 
 @app.get("/debridui/health")
