@@ -105,8 +105,11 @@ service configuration was changed.
 ## Refresh completion tracking
 
 A successful HTTP response from the refresh trigger means only that the worker was
-accepted, not that the refresh completed. The bridge therefore exposes
-`GET /debridui/refresh/status` with `running`, `succeeded`, or `failed`.
+accepted, not that the refresh completed. The bridge therefore accepts the Neon run ID on `POST /debridui/refresh` and
+exposes `GET /debridui/refresh/status?runId=...` with that same ID plus
+`running`, `succeeded`, or `failed`. Status is correlated per run, so a later
+refresh cannot overwrite the terminal state of an earlier one. A concurrent
+start is rejected with HTTP 409.
 DebridUI keeps the Neon run in `started` until a status poll confirms a terminal
 state. The settings page polls until completion, and the scheduled GitHub
 workflow does the same. A worker failure or lost in-memory state is recorded as
