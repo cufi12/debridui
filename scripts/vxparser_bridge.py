@@ -3,12 +3,49 @@ from fastapi import Body, HTTPException
 from api import app
 import utils.common as common
 import services
+import threading
 
 PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
+
+_refresh_lock = threading.Lock()
+_refresh_state = "idle"
+
+
+def _run_refresh_pipeline():
+    """Run channel DB fill, then playlist generation, never concurrently."""
+    global _refresh_state
+    try:
+        services.handler("db_start")
+        db_process = services.proc.get("db_p")
+        if db_process is None:
+            raise RuntimeError("VxParser did not create the database refresh process")
+        db_process.join()
+        if db_process.exitcode != 0:
+            raise RuntimeError(f"VxParser database refresh exited with code {db_process.exitcode}")
+
+        # sky_m3u8 reads and updates the same channel SQLite database as
+        # sky_dbfill, so it must only start after the DB fill has completed.
+        services.handler("m3u8_start")
+        playlist_process = services.proc.get("m3u8_p")
+        if playlist_process is None:
+            raise RuntimeError("VxParser did not create the playlist process")
+        playlist_process.join()
+        if playlist_process.exitcode != 0:
+            raise RuntimeError(f"VxParser playlist generation exited with code {playlist_process.exitcode}")
+
+        _refresh_state = "succeeded"
+        print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
+    except Exception as exc:
+        _refresh_state = "failed"
+        print(f"[vxparser] Sequential refresh failed: {type(exc).__name__}: {exc}", flush=True)
+    finally:
+        _refresh_lock.release()
+
 
 @app.get("/debridui/health")
 async def debridui_health():
     return {"ok": True, "service": "vxparser"}
+
 
 @app.get("/debridui/config")
 async def debridui_get_config():
@@ -22,6 +59,7 @@ async def debridui_get_config():
         "sensitive": any(word in row["name"].lower() for word in ("password", "token", "apikey", "api_key", "secret")),
         "readOnly": row["name"] in PROTECTED_SETTINGS,
     } for row in rows]}
+
 
 @app.put("/debridui/config")
 async def debridui_update_config(payload: dict = Body(...)):
@@ -40,10 +78,18 @@ async def debridui_update_config(payload: dict = Body(...)):
         common.set_setting(name, str(value))
     return {"success": True, "updated": len(updates)}
 
+
 @app.post("/debridui/refresh")
 async def debridui_refresh():
-    running = services.proc.get("db_p")
-    if running and running.is_alive():
+    global _refresh_state
+    if not _refresh_lock.acquire(blocking=False):
         return {"success": True, "status": "running"}
-    services.handler("db_start")
+    db_process = services.proc.get("db_p")
+    playlist_process = services.proc.get("m3u8_p")
+    if (db_process and db_process.is_alive()) or (playlist_process and playlist_process.is_alive()):
+        _refresh_lock.release()
+        return {"success": True, "status": "running"}
+    _refresh_state = "running"
+    worker = threading.Thread(target=_run_refresh_pipeline, name="vxparser-sequential-refresh", daemon=True)
+    worker.start()
     return {"success": True, "status": "started"}
