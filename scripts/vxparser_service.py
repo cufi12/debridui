@@ -165,14 +165,12 @@ def _diagnose_live_sources():
         print(f"[STREAM] startup check unavailable error={type(exc).__name__}: {exc}", flush=True)
 
 stream_diagnostic = Process(target=_diagnose_live_sources, name="vxparser-stream-diagnostic")
-stream_diagnostic.start()
-print(f"[vxparser] Started stream diagnostic (pid={stream_diagnostic.pid})", flush=True)
 
-# Keep only EPG's independent background service. Channel DB fill and M3U8
-# generation are sequenced by the management bridge to avoid SQLite writers
-# racing against each other.
+# Keep EPG and the read-only stream smoke test as independent background tasks.
+# Channel DB fill and M3U8 generation remain sequenced by the management bridge.
 background = [
     Process(target=services.loop_epg, name="vxparser-epg-refresh"),
+    stream_diagnostic,
 ]
 for process in background:
     process.start()
