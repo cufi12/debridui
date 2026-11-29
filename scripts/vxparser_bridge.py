@@ -8,7 +8,7 @@ import threading
 import time
 import sqlite3
 from urllib.parse import urlsplit
-import utils.vavoo as vavoo
+import api
 
 PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
 
@@ -59,7 +59,7 @@ async def _run_refresh_pipeline(run_id):
 
         # Test the actual Vavoo resolver after the channel database and M3U
         # have been populated. Log only channel IDs and destination hostnames.
-        _diagnose_live_sources()
+        await _diagnose_live_sources()
 
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
@@ -74,26 +74,27 @@ async def _run_refresh_pipeline(run_id):
         _refresh_lock.release()
 
 
-def _diagnose_live_sources():
+async def _diagnose_live_sources():
     try:
         connection = sqlite3.connect(common.db1, timeout=5)
         connection.row_factory = sqlite3.Row
         rows = connection.execute(
-            "SELECT id, hls FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id LIMIT 3"
+            "SELECT id FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id LIMIT 3"
         ).fetchall()
         connection.close()
         print(f"[STREAM] post-refresh check found {len(rows)} HLS channel(s)", flush=True)
         for row in rows:
             try:
-                link = vavoo.resolve_link(row["hls"])
+                # Invoke the actual FastAPI live endpoint function on the
+                # server thread so its SQLite connection remains thread-safe.
+                link = await api.live("debridui", "pass", str(row["id"]), "m3u8")
                 host = urlsplit(link).hostname if link else None
                 scheme = urlsplit(link).scheme if link else None
-                print(f"[STREAM] resolver check id={row['id']} resolved={bool(link)} scheme={scheme or 'none'} host={host or 'none'}", flush=True)
+                print(f"[STREAM] live endpoint id={row['id']} resolved={bool(link)} scheme={scheme or 'none'} host={host or 'none'}", flush=True)
             except Exception as exc:
-                print(f"[STREAM] resolver check id={row['id']} failed error={type(exc).__name__}: {exc}", flush=True)
+                print(f"[STREAM] live endpoint id={row['id']} failed error={type(exc).__name__}: {exc}", flush=True)
     except Exception as exc:
         print(f"[STREAM] post-refresh check unavailable error={type(exc).__name__}: {exc}", flush=True)
-
 
 @app.on_event("startup")
 async def _restore_empty_channel_catalog():
