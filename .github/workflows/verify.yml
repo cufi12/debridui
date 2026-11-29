@@ -8,7 +8,7 @@ on:
   push:
     branches: [main, staging, plugin-runtime-quickjs, feature/vxparser-neon-persistence]
   pull_request:
-    branches: [main, staging, feature/vxparser-m3u-builder]
+    branches: [main, staging, feature/vxparser-m3u-builder, feature/vxparser-neon-persistence]
   workflow_dispatch:
 
 # Verification needs to publish the required "verify" commit status after all
