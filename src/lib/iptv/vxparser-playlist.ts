@@ -12,7 +12,9 @@ type LiveStream = {
 };
 
 function m3uAttribute(value: unknown): string {
-    return String(value ?? "").replace(/["\r\n]/g, " ").trim();
+    return String(value ?? "")
+        .replace(/["\r\n]/g, " ")
+        .trim();
 }
 
 /**
@@ -60,8 +62,16 @@ export async function createVxParserLivePlaylist(proxyPrefix: string): Promise<s
         const epgId = m3uAttribute(stream.epg_channel_id);
         const logo = m3uAttribute(stream.stream_icon);
         lines.push(
-            '#EXTINF:-1 tvg-id="' + epgId + '" tvg-name="' + name +
-            '" tvg-logo="' + logo + '" group-title="' + group + '",' + name
+            '#EXTINF:-1 tvg-id="' +
+                epgId +
+                '" tvg-name="' +
+                name +
+                '" tvg-logo="' +
+                logo +
+                '" group-title="' +
+                group +
+                '",' +
+                name
         );
         lines.push(proxyPrefix + "live/debridui/pass/" + streamId + ".m3u8");
     }
