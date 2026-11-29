@@ -5,7 +5,7 @@ import Link from "next/link";
 import { memo } from "react";
 import { ScrollCarousel } from "@/components/scroll-carousel";
 import { Skeleton } from "@/components/ui/skeleton";
-import { TraktError, type MediaItem } from "@/lib/trakt";
+import { type MediaItem, TraktError } from "@/lib/trakt";
 import { cn } from "@/lib/utils";
 import { MediaCard } from "./media-card";
 
