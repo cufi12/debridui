@@ -104,15 +104,40 @@ async def _diagnose_live_sources():
                             stream=True,
                             timeout=(5, 15),
                         ) as response:
-                            first_chunk = next(response.iter_content(chunk_size=1024), b"")
+                            manifest = response.content[:8192]
                             probe_host = urlsplit(response.url).hostname or "unknown"
-                            is_hls = first_chunk.lstrip().startswith(b"#EXTM3U")
+                            is_hls = manifest.lstrip().startswith(b"#EXTM3U")
                             print(
                                 f"[STREAM] source probe id={row['id']} status={response.status_code} "
                                 f"host={probe_host} content_type={response.headers.get('content-type', 'unknown')} "
-                                f"bytes={len(first_chunk)} hls={is_hls}",
+                                f"bytes={len(manifest)} hls={is_hls}",
                                 flush=True,
                             )
+                            if is_hls:
+                                from urllib.parse import urljoin
+                                segment_ref = next(
+                                    (line.strip() for line in manifest.decode("utf-8", "replace").splitlines()
+                                     if line.strip() and not line.lstrip().startswith("#")),
+                                    None,
+                                )
+                                if segment_ref:
+                                    segment_url = urljoin(response.url, segment_ref)
+                                    with requests.get(
+                                        segment_url,
+                                        headers={"Range": "bytes=0-1023", "User-Agent": "Mozilla/5.0"},
+                                        stream=True,
+                                        timeout=(5, 15),
+                                    ) as segment:
+                                        segment_chunk = next(segment.iter_content(chunk_size=1024), b"")
+                                        print(
+                                            f"[STREAM] segment probe id={row['id']} status={segment.status_code} "
+                                            f"host={urlsplit(segment.url).hostname or 'unknown'} "
+                                            f"content_type={segment.headers.get('content-type', 'unknown')} "
+                                            f"bytes={len(segment_chunk)}",
+                                            flush=True,
+                                        )
+                                else:
+                                    print(f"[STREAM] segment probe id={row['id']} no media URI in manifest", flush=True)
                     except Exception as probe_error:
                         print(
                             f"[STREAM] source probe id={row['id']} failed "
