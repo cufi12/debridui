@@ -1,12 +1,16 @@
 """Headless VxParser startup with DebridUI's loopback management bridge."""
+import importlib.util
 import os
 import sys
 from pathlib import Path
-from multiprocessing import Process
+from vxparser_shutdown import stop_processes
 
-import vxparser
-
-package_dir = os.path.dirname(os.path.abspath(vxparser.__file__))
+# Locate the package without importing its __init__.py. This lets us sanitize
+# common.py before any upstream package module is executed.
+_vxparser_spec = importlib.util.find_spec("vxparser")
+if not _vxparser_spec or not _vxparser_spec.submodule_search_locations:
+    raise RuntimeError("VXParser package could not be located")
+package_dir = str(Path(next(iter(_vxparser_spec.submodule_search_locations))).resolve())
 sys.path.insert(0, package_dir)
 
 # Redirect VXParser's package-local SQLite/cache/list files before importing common.py.
@@ -42,6 +46,12 @@ class UvicornServer(__import__("multiprocessing").Process):
 '''
     api_file.write_text(api_source.replace(marker, bootstrap + marker, 1), encoding="utf-8")
     print("[vxparser] Applied early UvicornServer import-cycle compatibility patch", flush=True)
+
+# Remove upstream hard-coded account defaults from the installed source before
+# common.check() can insert them into its SQLite settings database.
+from vxparser_sanitize import sanitize_embedded_credentials
+_common_file = Path(package_dir) / "utils" / "common.py"
+sanitize_embedded_credentials(_common_file)
 
 import utils.common as common
 
@@ -175,11 +185,13 @@ print(f"[vxparser] Starting FastAPI bridge on 127.0.0.1:{port}", flush=True)
 try:
     uvicorn.run("vxparser_bridge:app", host="127.0.0.1", port=port, log_level="info", reload=False)
 finally:
-    for process in background:
-        if process.is_alive():
-            process.terminate()
-        process.join(timeout=5)
-        if process.is_alive():
-            process.kill()
-            process.join(timeout=2)
-    print("[vxparser] Background refresh processes stopped", flush=True)
+    # VXParser owns child processes in services.proc and utils.xstream.jobs.
+    # Clean both registries; the old local "background" name was undefined.
+    _cleanup_errors = stop_processes(
+        [*services.proc.values(), *services.jobs]
+    )
+    if _cleanup_errors:
+        for _error in _cleanup_errors:
+            print(f"[vxparser] Child-process cleanup warning: {_error}", flush=True)
+    else:
+        print("[vxparser] Background refresh processes stopped", flush=True)
