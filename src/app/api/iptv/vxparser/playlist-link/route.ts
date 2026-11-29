@@ -11,7 +11,9 @@ export async function POST(request: NextRequest) {
     if (!session) return NextResponse.json({ error: "Nicht angemeldet." }, { status: 401 });
     try {
         const { token, expiresAt } = createVxParserToken(session.user.id);
-        const url = new URL(`/api/iptv/vxparser/playlist/${token}`, request.nextUrl.origin);
+        // Render exposes the canonical public URL; request.nextUrl.origin can be the internal 0.0.0.0 bind address.
+        const publicOrigin = process.env.RENDER_EXTERNAL_URL || request.nextUrl.origin;
+        const url = new URL(`/api/iptv/vxparser/playlist/${token}`, publicOrigin);
         return NextResponse.json({ url: url.toString(), expiresAt }, { headers: { "Cache-Control": "no-store" } });
     } catch {
         return NextResponse.json(
