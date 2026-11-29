@@ -98,6 +98,10 @@ async def debridui_refresh(payload: dict = Body(...)):
     run_id = payload.get("runId")
     if type(run_id) is not int or run_id <= 0:
         raise HTTPException(status_code=400, detail="Eine gültige Refresh-ID ist erforderlich.")
+    # A repeated request for the same Neon run must never start a second worker.
+    existing = _refresh_runs.get(run_id)
+    if existing is not None:
+        return {"success": True, "runId": run_id, **existing}
     if not _refresh_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="Ein VXParser-Refresh läuft bereits.")
     db_process = services.proc.get("db_p")
