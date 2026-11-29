@@ -169,6 +169,7 @@ function VXParserSettings() {
     const [refreshing, setRefreshing] = useState(false);
     const [message, setMessage] = useState("");
     const [playlistUrl, setPlaylistUrl] = useState("");
+    const [epgUrl, setEpgUrl] = useState("");
     const [playlistExpiresAt, setPlaylistExpiresAt] = useState("");
 
     useEffect(() => {
@@ -216,8 +217,9 @@ function VXParserSettings() {
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || "M3U-Link konnte nicht erstellt werden.");
             setPlaylistUrl(data.url);
+            setEpgUrl(data.epgUrl || "");
             setPlaylistExpiresAt(data.expiresAt || "");
-            setMessage("M3U-Link erstellt. Du kannst ihn jetzt kopieren und im IPTV-Player eintragen.");
+            setMessage("M3U- und EPG-Link erstellt. Du kannst beide jetzt kopieren und im IPTV-Player eintragen.");
         } catch (error) {
             setMessage(error instanceof Error ? error.message : "M3U-Link konnte nicht erstellt werden.");
         }
@@ -322,7 +324,22 @@ function VXParserSettings() {
             </Button>
             {playlistUrl && (
                 <div className="space-y-2">
-                    <Input readOnly value={playlistUrl} aria-label="VXParser M3U-URL" />
+                    <div className="space-y-1">
+                        <Label htmlFor="vxparser-m3u-url">M3U-Playlist-URL</Label>
+                        <Input id="vxparser-m3u-url" readOnly value={playlistUrl} aria-label="VXParser M3U-URL" />
+                    </div>
+                    {epgUrl && (
+                        <div className="space-y-1">
+                            <Label htmlFor="vxparser-epg-url">EPG-URL (XMLTV)</Label>
+                            <Input id="vxparser-epg-url" readOnly value={epgUrl} aria-label="VXParser EPG-URL" />
+                            <Button
+                                variant="outline"
+                                className="w-full"
+                                onClick={() => void navigator.clipboard.writeText(epgUrl)}>
+                                EPG-URL kopieren
+                            </Button>
+                        </div>
+                    )}
                     {playlistExpiresAt && (
                         <p className="text-xs text-muted-foreground">
                             Gültig bis {new Date(playlistExpiresAt).toLocaleDateString()}. Zum sofortigen Widerruf aller
