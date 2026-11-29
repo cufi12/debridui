@@ -53,6 +53,10 @@ from vxparser_sanitize import sanitize_embedded_credentials
 _common_file = Path(package_dir) / "utils" / "common.py"
 sanitize_embedded_credentials(_common_file)
 
+# Guard the upstream catalog parser against transient Vavoo error payloads.
+from vxparser_compat import patch_vavoo_catalog
+patch_vavoo_catalog(Path(package_dir) / "utils" / "vavoo.py")
+
 import utils.common as common
 
 common.check()
