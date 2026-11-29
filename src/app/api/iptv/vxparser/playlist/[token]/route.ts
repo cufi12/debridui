@@ -29,9 +29,16 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tok
         // Use Render's canonical public origin instead of an internal proxy/bind origin.
         const publicOrigin = process.env.RENDER_EXTERNAL_URL || request.nextUrl.origin;
         const prefix = new URL(`/api/iptv/vxparser/stream/${token}/`, publicOrigin).toString();
-        const playlist = source
-            .replaceAll("http://127.0.0.1:8080/", prefix)
-            .replaceAll("https://127.0.0.1:8080/", prefix);
+        // VXParser may advertise its Render-private container address (10.x.x.x)
+        // rather than loopback. Rewrite every private origin, not just 127.0.0.1.
+        const privateVxParserOrigin = /https?:\\/\\/(?:localhost|127(?:\\.\\d{1,3}){3}|10(?:\\.\\d{1,3}){3}|192\\.168(?:\\.\\d{1,3}){2}|172\\.(?:1[6-9]|2\\d|3[01])(?:\\.\\d{1,3}){2})(?::8080)\\//gi;
+        const playlist = source.replace(privateVxParserOrigin, prefix);
+        if (privateVxParserOrigin.test(playlist)) {
+            return NextResponse.json(
+                { error: "VXParser hat lokale Stream-Adressen geliefert, die nicht sicher umgeschrieben werden konnten." },
+                { status: 502 }
+            );
+        }
         return new Response(playlist, {
             headers: {
                 "Content-Type": "audio/x-mpegurl; charset=utf-8",
