@@ -82,6 +82,7 @@ export default function IPTVPage() {
                 channels?: IPTVChannel[];
             } | null;
             if (
+                initialPlaylist !== "/api/iptv/vxparser/playlist" &&
                 !legacyPlaylist &&
                 localCache?.url === initialPlaylist &&
                 Array.isArray(localCache?.channels) &&
@@ -121,7 +122,14 @@ export default function IPTVPage() {
         ])
             .then(([idbCache, localCache]) => {
                 const cached = idbCache?.url === savedUrl ? idbCache : localCache;
-                if (cached?.url === savedUrl && Array.isArray(cached.channels) && cached.channels.length) {
+                // The internal VXParser playlist contains short-lived signed stream URLs.
+                // Always fetch a fresh copy instead of reusing stale browser-cached URLs.
+                if (
+                    savedUrl !== "/api/iptv/vxparser/playlist" &&
+                    cached?.url === savedUrl &&
+                    Array.isArray(cached.channels) &&
+                    cached.channels.length
+                ) {
                     if (!cancelled) setChannels(cached.channels);
                     return null;
                 }
