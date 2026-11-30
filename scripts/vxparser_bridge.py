@@ -15,6 +15,7 @@ PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
 _refresh_lock = threading.Lock()
 _refresh_runs = {}
 _refresh_tasks = {}
+_LIVE_TRANSPORT_READY = False
 
 
 def _set_refresh_result(run_id, status, error=None):
@@ -39,6 +40,7 @@ async def _wait_for_process(process, label, deadline):
 
 async def _run_refresh_pipeline(run_id):
     """Run channel DB fill, then playlist generation, never concurrently."""
+    global _LIVE_TRANSPORT_READY
     try:
         # Process creation stays on the FastAPI event-loop thread; only joins
         # run in a helper thread, avoiding multiprocessing fork-from-thread hazards.
@@ -83,6 +85,7 @@ async def _run_refresh_pipeline(run_id):
         await _diagnose_live_sources()
 
         await asyncio.to_thread(_diagnose_live_api)
+        _LIVE_TRANSPORT_READY = True
 
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
@@ -248,6 +251,8 @@ async def _restore_empty_channel_catalog():
         print(f"[vxparser] Could not inspect live channel catalog: {type(exc).__name__}: {exc}", flush=True)
         return
     if count:
+        global _LIVE_TRANSPORT_READY
+        _LIVE_TRANSPORT_READY = True
         print(f"[vxparser] Live channel catalog already contains {count} HLS channels", flush=True)
         return
     if not _refresh_lock.acquire(blocking=False):
