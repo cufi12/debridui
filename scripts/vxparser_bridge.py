@@ -273,6 +273,64 @@ async def _restore_empty_channel_catalog():
     print("[vxparser] Empty live catalog detected; initial channel refresh started", flush=True)
 
 
+
+@app.on_event("startup")
+async def _start_epg_refresh():
+    """Run one explicit XMLTV refresh; upstream's automatic service startup is disabled."""
+    try:
+        if str(common.get_setting("epg_service")) != "1":
+            print("[EPG] EPG service disabled; startup refresh skipped", flush=True)
+            return
+
+        # The pinned grabber supports only Magenta (m) and TV Spielfilm (t).
+        # Its legacy DB default "Vavoo" matches neither branch and silently
+        # produces an empty guide. Use TV Spielfilm for this German-language test.
+        common.set_setting("epg_provider", "t")
+        print("[EPG] Starting explicit XMLTV refresh provider=tvspielfilm", flush=True)
+
+        existing = services.proc.get("epg_p")
+        if existing is not None and existing.is_alive():
+            print("[EPG] Existing EPG worker is already running", flush=True)
+            return
+
+        services.handler("epg_start")
+        process = services.proc.get("epg_p")
+        if process is None:
+            raise RuntimeError("VXParser did not create the EPG worker")
+
+        await asyncio.to_thread(process.join, 15 * 60)
+        if process.is_alive():
+            process.terminate()
+            await asyncio.to_thread(process.join, 10)
+            if process.is_alive():
+                process.kill()
+                await asyncio.to_thread(process.join, 5)
+            raise TimeoutError("XMLTV refresh exceeded 15 minutes")
+        if process.exitcode != 0:
+            raise RuntimeError(f"XMLTV worker exited with code {process.exitcode}")
+
+        xmltv_path = os.path.join(common.cp, "xmltv.xml")
+        if not os.path.isfile(xmltv_path):
+            raise RuntimeError("XMLTV worker finished without creating xmltv.xml")
+
+        import xml.etree.ElementTree as ET
+        root = ET.parse(xmltv_path).getroot()
+        channel_count = len(root.findall("channel"))
+        programme_count = len(root.findall("programme"))
+        file_size = os.path.getsize(xmltv_path)
+        print(
+            f"[EPG] XMLTV refresh complete channels={channel_count} "
+            f"programmes={programme_count} bytes={file_size}",
+            flush=True,
+        )
+        if channel_count == 0 or programme_count == 0:
+            raise RuntimeError(
+                f"XMLTV output is empty or incomplete (channels={channel_count}, programmes={programme_count})"
+            )
+        common.set_setting("epg", str(int(time.time())))
+    except Exception as exc:
+        print(f"[EPG] Startup XMLTV refresh failed: {type(exc).__name__}: {exc}", flush=True)
+
 @app.get("/debridui/health")
 async def debridui_health():
     return {
