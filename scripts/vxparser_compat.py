@@ -13,7 +13,7 @@ _OLD = """        r = requests.post("https://vavoo.to/vto-cluster/mediahubmx-cat
             channels.append(item)
         if nextCursor: _getchannels(group, filter, nextCursor)
 """
-_NEW = """        _legacy_feed_count = cur1.execute("SELECT COUNT(*) FROM channel WHERE url IS NOT NULL AND url != ''").fetchone()[0]
+_NEW = """        _legacy_feed_count = cur1.execute("SELECT COUNT(*) AS n FROM channel WHERE url IS NOT NULL AND url != ''").fetchone()["n"]
         if _legacy_feed_count:
             print(f"[vxparser] Legacy live feed has {_legacy_feed_count} entries; skipping failing HLS catalog requests", flush=True)
             return
