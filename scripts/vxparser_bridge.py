@@ -61,15 +61,15 @@ async def _run_refresh_pipeline(run_id):
         finally:
             connection.close()
 
-        # Prefer native HLS; otherwise test the independently populated TS feed.
+        # Prefer native HLS; otherwise use the independently populated legacy URL feed.
         if hls_count:
             transport = "h"
             print(f"[vxparser] HLS catalog available with {hls_count} live channels", flush=True)
         elif ts_count:
             transport = "t"
-            print(f"[vxparser] HLS catalog empty; testing legacy TS feed with {ts_count} candidates", flush=True)
+            print(f"[vxparser] HLS catalog empty; using legacy live URL feed with {ts_count} candidates", flush=True)
         else:
-            raise RuntimeError("Vavoo hat weder HLS- noch TS-Live-Daten geliefert.")
+            raise RuntimeError("Vavoo hat weder HLS- noch Legacy-Live-URLs geliefert.")
         common.set_setting("xtream_codec", transport)
 
         # sky_m3u8 reads and updates the same channel SQLite database as
@@ -111,12 +111,12 @@ async def _diagnose_live_sources():
             f"SELECT id FROM channel WHERE {column} IS NOT NULL AND {column} != '' ORDER BY id LIMIT 3"
         ).fetchall()
         connection.close()
-        print(f"[STREAM] post-refresh check found {len(rows)} stream(s) transport={transport}", flush=True)
+        print(f"[STREAM] post-refresh check found {len(rows)} stream(s) source={'legacy_url' if transport == 't' else 'hls'}", flush=True)
         for row in rows:
             try:
                 # Invoke the actual FastAPI live endpoint function on the
                 # server thread so its SQLite connection remains thread-safe.
-                link = await api.live("debridui", "pass", str(row["id"]), "ts" if transport == "t" else "m3u8")
+                link = await api.live("debridui", "pass", str(row["id"]), "m3u8")
                 host = urlsplit(link).hostname if link else None
                 scheme = urlsplit(link).scheme if link else None
                 print(
