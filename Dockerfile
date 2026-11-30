@@ -2,7 +2,8 @@
 FROM oven/bun:1 AS base
 WORKDIR /app
 
-# Install a fixed, reviewable upstream source commit and sanitize it in the same image layer.
+# Pin the last upstream VXParser revision that uses the vto-iptv catalog endpoint.
+# Version 1.4.9 reverted to the legacy endpoint and currently returns HTTP 500.
 COPY scripts/vxparser_sanitize.py /tmp/vxparser_sanitize.py
 
 RUN apt-get update \
@@ -10,8 +11,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/vxparser-venv \
     && /opt/vxparser-venv/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/vxparser-venv/bin/pip install --no-cache-dir https://github.com/Mastaaa1987/vxparser/archive/b4c63e3a07c6fe7b0b3cb29bfca4a0e6d584bf5c.zip \
-    && /opt/vxparser-venv/bin/python -c 'from pathlib import Path; import importlib.util, sys; spec=importlib.util.find_spec("vxparser"); assert spec and spec.submodule_search_locations, "VXParser package could not be located"; root=Path(next(iter(spec.submodule_search_locations))).resolve(); sys.path.insert(0, "/tmp"); from vxparser_sanitize import sanitize_embedded_credentials; sanitize_embedded_credentials(root/"utils"/"common.py"); api=(root/"api.py").read_text(encoding="utf-8"); services=(root/"services.py").read_text(encoding="utf-8"); import importlib.metadata as metadata; assert metadata.version("vxparser") == "1.4.9", "Pinned VXParser source version is not 1.4.9"; assert "import utils.xstream as xstream" in api, "Pinned VXParser API import-cycle patch point is missing"; assert all(key in services for key in ("db_start", "m3u8_start", "db_p", "m3u8_p")), "Pinned VXParser refresh API is incompatible"; print("Pinned VXParser 1.4.9 source compatibility and credential sanitization checks passed")' \
+    && /opt/vxparser-venv/bin/pip install --no-cache-dir https://github.com/Mastaaa1987/vxparser/archive/c70aadb8fd83d7d12c49f85c8b6605659d8fd9a4.zip \
+    && /opt/vxparser-venv/bin/python -c 'from pathlib import Path; import importlib.util, sys; spec=importlib.util.find_spec("vxparser"); assert spec and spec.submodule_search_locations, "VXParser package could not be located"; root=Path(next(iter(spec.submodule_search_locations))).resolve(); sys.path.insert(0, "/tmp"); from vxparser_sanitize import sanitize_embedded_credentials; sanitize_embedded_credentials(root/"utils"/"common.py"); api=(root/"api.py").read_text(encoding="utf-8"); services=(root/"services.py").read_text(encoding="utf-8"); import importlib.metadata as metadata; assert metadata.version("vxparser") == "1.4.8-1", "Pinned VXParser source version is not 1.4.8-1"; vavoo=(root/"utils"/"vavoo.py").read_text(encoding="utf-8"); assert "vto-cluster/mediahubmx-catalog.json" in vavoo and "catalogId":" in vavoo, "Expected VTO IPTV catalog endpoint is missing"; assert "import utils.xstream as xstream" in api, "Pinned VXParser API import-cycle patch point is missing"; assert all(key in services for key in ("db_start", "m3u8_start", "db_p", "m3u8_p")), "Pinned VXParser refresh API is incompatible"; print("Pinned VXParser 1.4.8-1 catalog endpoint, API compatibility and credential sanitization checks passed")' \
     && rm /tmp/vxparser_sanitize.py \
     && chmod -R a+rwX /opt/vxparser-venv/lib/python3.*/site-packages/vxparser
 
