@@ -19,7 +19,7 @@ type IPTVConfig = { playlistUrl?: string; epgUrl?: string };
 
 async function fetchIPTVText(url: string): Promise<string> {
     const isInternalVxParser = url === "/api/iptv/vxparser/playlist";
-    const attempts = isInternalVxParser ? 42 : 1;
+    const attempts = isInternalVxParser ? 6 : 1;
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt < attempts; attempt++) {
@@ -43,7 +43,8 @@ async function fetchIPTVText(url: string): Promise<string> {
                 // Keep the HTTP status message when the response is not JSON.
             }
             const error = new Error(message);
-            if (!isInternalVxParser || ![409, 502, 503].includes(response.status) || attempt === attempts - 1) {
+            const noLiveChannels = /keine Live-Sender|hat keine Live-Sender/i.test(message);
+            if (!isInternalVxParser || noLiveChannels || ![409, 502, 503].includes(response.status) || attempt === attempts - 1) {
                 throw error;
             }
             lastError = error;
