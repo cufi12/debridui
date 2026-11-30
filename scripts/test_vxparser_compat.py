@@ -48,6 +48,8 @@ def getWatchedSig():
             patch_vavoo_auth(path)
             patched = path.read_text(encoding="utf-8")
             self.assertIn("https://www.lokke.app/api/app/ping", patched)
+            self.assertIn("addonSig_present=", patched)
+            self.assertIn("json_keys=", patched)
             self.assertIn('"app.lokke.main"', patched)
             self.assertNotIn('"token":"legacy"', patched)
             patch_vavoo_auth(path)
