@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vxparser_compat import patch_vavoo_auth, patch_vavoo_catalog
+from vxparser_compat import patch_vavoo_auth, patch_vavoo_catalog, patch_vavoo_legacy_feed
 
 
 class PatchVavooCatalogTests(unittest.TestCase):
@@ -68,6 +68,22 @@ def getWatchedSig():
             path.write_text("def sky_dbfill(): pass\n", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "expected exactly one"):
                 patch_vavoo_catalog(path)
+
+
+    def test_logs_only_aggregate_legacy_feed_counts(self):
+        source = '''import json
+def sky_dbfill():
+    channel = json.loads(content)
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "vavoo.py"
+            path.write_text(source, encoding="utf-8")
+            patch_vavoo_legacy_feed(path)
+            patched = path.read_text(encoding="utf-8")
+            self.assertIn("Vavoo legacy live feed items=", patched)
+            self.assertNotIn("item['url']", patched)
+            patch_vavoo_legacy_feed(path)
+            self.assertEqual(path.read_text(encoding="utf-8"), patched)
 
 
 if __name__ == "__main__":
