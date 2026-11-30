@@ -44,7 +44,12 @@ async function fetchIPTVText(url: string): Promise<string> {
             }
             const error = new Error(message);
             const noLiveChannels = /keine Live-Sender|hat keine Live-Sender/i.test(message);
-            if (!isInternalVxParser || noLiveChannels || ![409, 502, 503].includes(response.status) || attempt === attempts - 1) {
+            if (
+                !isInternalVxParser ||
+                noLiveChannels ||
+                ![409, 502, 503].includes(response.status) ||
+                attempt === attempts - 1
+            ) {
                 throw error;
             }
             lastError = error;
