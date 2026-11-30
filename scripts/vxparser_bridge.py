@@ -54,17 +54,12 @@ async def _run_refresh_pipeline(run_id):
         # produces a populated-looking playlist whose entries cannot play.
         connection = sqlite3.connect(common.db1, timeout=5)
         try:
-            hls_count = connection.execute(
-                "SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != ''"
-            ).fetchone()[0]
-            ts_count = connection.execute(
-                "SELECT COUNT(*) FROM channel WHERE url IS NOT NULL AND url != ''"
-            ).fetchone()[0]
+            hls_count = connection.execute("SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != ''").fetchone()[0]
+            ts_count = connection.execute("SELECT COUNT(*) FROM channel WHERE url IS NOT NULL AND url != ''").fetchone()[0]
         finally:
             connection.close()
 
-        # Prefer native HLS. If the HLS catalog is down, test the independently
-        # populated TS feed and expose it only with a matching .ts playlist URL.
+        # Prefer native HLS; otherwise test the independently populated TS feed.
         if hls_count:
             transport = "h"
             print(f"[vxparser] HLS catalog available with {hls_count} live channels", flush=True)
