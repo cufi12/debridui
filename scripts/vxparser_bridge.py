@@ -103,8 +103,6 @@ async def _diagnose_live_sources():
         connection.row_factory = sqlite3.Row
         transport = str(common.get_setting("xtream_codec"))
         column = "url" if transport == "t" else "hls"
-        transport = str(common.get_setting("xtream_codec"))
-        column = "url" if transport == "t" else "hls"
         rows = connection.execute(
             f"SELECT id FROM channel WHERE {column} IS NOT NULL AND {column} != '' ORDER BY id LIMIT 3"
         ).fetchall()
@@ -178,7 +176,7 @@ async def _diagnose_live_sources():
                                 manifest = probe_chunk.decode("utf-8", "replace")
                                 from urllib.parse import urljoin
                                 segment_ref = next(
-                                    (line.strip() for line in manifest.decode("utf-8", "replace").splitlines()
+                                    (line.strip() for line in manifest.splitlines()
                                      if line.strip() and not line.lstrip().startswith("#")),
                                     None,
                                 )
@@ -268,7 +266,7 @@ async def debridui_health():
     return {
         "ok": True,
         "service": "vxparser",
-        "liveTransport": "ts" if str(common.get_setting("xtream_codec")) == "t" else "hls",
+        "liveTransport": "hls",
     }
 
 
