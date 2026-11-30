@@ -10,12 +10,13 @@ class PatchVavooCatalogTests(unittest.TestCase):
         source = '''import requests, time, json
 def sky_dbfill():
     def _getchannels(group, filter, cursor=0):
-        r = requests.post("https://vavoo.to/mediahubmx-catalog.json", data=json.dumps(_data), headers=_headers).json()
+        r = requests.post("https://vavoo.to/vto-cluster/mediahubmx-catalog.json", data=json.dumps(_data), headers=_headers).json()
         nextCursor = r.get("nextCursor")
         items = r.get("items")
         for item in items:
             if filter !=0 and "LUXEMBOURG" in item["name"]: continue
             channels.append(item)
+        if nextCursor: _getchannels(group, filter, nextCursor)
 '''
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "vavoo.py"
@@ -23,8 +24,9 @@ def sky_dbfill():
             patch_vavoo_catalog(path)
             patched = path.read_text(encoding="utf-8")
             self.assertIn("for attempt in range(3):", patched)
-            self.assertIn("isinstance(payload.get(\"items\"), list)", patched)
+            self.assertIn('isinstance(candidate.get("items"), list)', patched)
             self.assertIn("skipping this group after 3 attempts", patched)
+            self.assertIn("vto-cluster/mediahubmx-catalog.json", patched)
             patch_vavoo_catalog(path)
             self.assertEqual(path.read_text(encoding="utf-8"), patched)
 
