@@ -54,7 +54,21 @@ async function fetchWithSafeRedirects(
         const allowed = allowLocalStart && redirectCount === 0
             ? isLocalVxParserUrl(current)
             : isAllowedMediaUrl(current);
-        if (!allowed) throw new Error("Blocked stream redirect target");
+        if (!allowed) {
+            console.warn("[vxparser] Stream proxy rejected redirect target", {
+                step: redirectCount,
+                host: current.hostname.toLowerCase(),
+                port: current.port || "default",
+                protocol: current.protocol,
+                pathIsLive: current.pathname.toLowerCase().startsWith("/live"),
+                hostAllowed: MEDIA_HOSTS.some((domain) => {
+                    const host = current.hostname.toLowerCase();
+                    return host === domain || host.endsWith(`.${domain}`);
+                }),
+                ipv4EdgeCandidate: current.hostname.split(".").length === 4,
+            });
+            throw new Error("Blocked stream redirect target");
+        }
 
         const response = await fetch(current, {
             method: "GET",
