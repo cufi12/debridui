@@ -43,12 +43,26 @@ _NEW = """        payload = None
                         f"payload_keys={sorted(catalog_data.keys())}",
                         flush=True,
                     )
+                    _safe_error = ""
+                    if response.status_code >= 400:
+                        try:
+                            _error_json = response.json()
+                            if isinstance(_error_json, dict):
+                                _parts = []
+                                for _key in ("code", "error", "message"):
+                                    _value = _error_json.get(_key)
+                                    if isinstance(_value, (str, int)) and re.fullmatch(r"[A-Za-z0-9 _.-]{1,80}", str(_value)):
+                                        _parts.append(f"{_key}={str(_value)!r}")
+                                _safe_error = " ".join(_parts)
+                        except ValueError:
+                            pass
                     print(
                         f"[vxparser] Vavoo catalog response status={response.status_code} "
                         f"content_type={response.headers.get('content-type', '')!r} "
                         f"content_length={response.headers.get('content-length', '')!r} "
                         f"server={response.headers.get('server', '')!r} "
-                        f"cf_ray={response.headers.get('cf-ray', '')!r}",
+                        f"cf_ray={response.headers.get('cf-ray', '')!r} "
+                        f"safe_error={_safe_error!r}",
                         flush=True,
                     )
                     response.raise_for_status()
