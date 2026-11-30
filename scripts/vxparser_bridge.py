@@ -275,30 +275,22 @@ async def _restore_empty_channel_catalog():
 
 
 
-@app.on_event("startup")
-async def _start_epg_refresh():
-    """Run one explicit XMLTV refresh; upstream's automatic service startup is disabled."""
+async def _run_epg_refresh():
+    """Run XMLTV refresh in the background without holding up FastAPI startup."""
     try:
         if str(common.get_setting("epg_service")) != "1":
             print("[EPG] EPG service disabled; startup refresh skipped", flush=True)
             return
-
-        # The pinned grabber supports only Magenta (m) and TV Spielfilm (t).
-        # Its legacy DB default "Vavoo" matches neither branch and silently
-        # produces an empty guide. Use TV Spielfilm for this German-language test.
         common.set_setting("epg_provider", "m")
-        print("[EPG] Starting explicit XMLTV refresh provider=magenta", flush=True)
-
+        print("[EPG] Background XMLTV refresh started provider=magenta", flush=True)
         existing = services.proc.get("epg_p")
         if existing is not None and existing.is_alive():
             print("[EPG] Existing EPG worker is already running", flush=True)
             return
-
         services.handler("epg_start")
         process = services.proc.get("epg_p")
         if process is None:
             raise RuntimeError("VXParser did not create the EPG worker")
-
         await asyncio.to_thread(process.join, 15 * 60)
         if process.is_alive():
             process.terminate()
@@ -309,11 +301,9 @@ async def _start_epg_refresh():
             raise TimeoutError("XMLTV refresh exceeded 15 minutes")
         if process.exitcode != 0:
             raise RuntimeError(f"XMLTV worker exited with code {process.exitcode}")
-
         xmltv_path = os.path.join(common.cp, "xmltv.xml")
         if not os.path.isfile(xmltv_path):
             raise RuntimeError("XMLTV worker finished without creating xmltv.xml")
-
         import xml.etree.ElementTree as ET
         root = ET.parse(xmltv_path).getroot()
         channel_count = len(root.findall("channel"))
@@ -330,7 +320,16 @@ async def _start_epg_refresh():
             )
         common.set_setting("epg", str(int(time.time())))
     except Exception as exc:
-        print(f"[EPG] Startup XMLTV refresh failed: {type(exc).__name__}: {exc}", flush=True)
+        print(f"[EPG] Background XMLTV refresh failed: {type(exc).__name__}: {exc}", flush=True)
+
+
+@app.on_event("startup")
+async def _start_epg_refresh():
+    """Schedule EPG work and return immediately so HTTP can start serving."""
+    task = asyncio.create_task(_run_epg_refresh(), name="vxparser-background-epg-refresh")
+    _refresh_tasks["epg"] = task
+    task.add_done_callback(lambda _task: _refresh_tasks.pop("epg", None))
+    print("[EPG] Background refresh scheduled; API startup will continue", flush=True)
 
 @app.get("/debridui/health")
 async def debridui_health():
