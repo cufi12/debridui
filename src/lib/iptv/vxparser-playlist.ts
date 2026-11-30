@@ -31,11 +31,11 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
         }),
         fetch(apiBase + "get_live_categories", {
             cache: "no-store",
-            signal: AbortSignal.timeout(15000),
+            signal: AbortSignal.timeout(60000),
         }),
         fetch(apiBase + "get_live_streams", {
             cache: "no-store",
-            signal: AbortSignal.timeout(15000),
+            signal: AbortSignal.timeout(60000),
         }),
     ]);
 
