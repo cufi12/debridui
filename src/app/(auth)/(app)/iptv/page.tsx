@@ -19,7 +19,7 @@ type IPTVConfig = { playlistUrl?: string; epgUrl?: string };
 
 async function fetchIPTVText(url: string): Promise<string> {
     const isInternalVxParser = url === "/api/iptv/vxparser/playlist";
-    const attempts = isInternalVxParser ? 6 : 1;
+    const attempts = isInternalVxParser ? 12 : 1;
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt < attempts; attempt++) {
