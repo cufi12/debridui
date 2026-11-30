@@ -6,7 +6,65 @@ export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ token: string; path: string[] }> };
 
-export async function GET(_request: Request, context: RouteContext) {
+const MEDIA_HOSTS = ["vavoo.to", "fu8oefd4v2dvlmaarur6crfp.com"];
+const MAX_REDIRECTS = 5;
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+
+function isAllowedMediaUrl(url: URL): boolean {
+    const host = url.hostname.toLowerCase();
+    const allowedHost = MEDIA_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+    return (
+        allowedHost &&
+        (url.protocol === "https:" || url.protocol === "http:") &&
+        !url.username &&
+        !url.password &&
+        (!url.port || url.port === "80" || url.port === "443")
+    );
+}
+
+function isLocalVxParserUrl(url: URL): boolean {
+    return url.protocol === "http:" && url.hostname === "127.0.0.1" && url.port === "8080";
+}
+
+async function fetchWithSafeRedirects(
+    startUrl: URL,
+    headers: HeadersInit,
+    allowLocalStart: boolean
+): Promise<{ response: Response; finalUrl: URL }> {
+    let current = new URL(startUrl);
+    for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount++) {
+        const allowed = allowLocalStart && redirectCount === 0
+            ? isLocalVxParserUrl(current)
+            : isAllowedMediaUrl(current);
+        if (!allowed) throw new Error("Blocked stream redirect target");
+
+        const response = await fetch(current, {
+            method: "GET",
+            cache: "no-store",
+            redirect: "manual",
+            headers,
+            signal: AbortSignal.timeout(30000),
+        });
+        if (![301, 302, 303, 307, 308].includes(response.status)) {
+            return { response, finalUrl: current };
+        }
+
+        const location = response.headers.get("location");
+        if (!location || redirectCount === MAX_REDIRECTS) {
+            throw new Error("Invalid or excessive stream redirect");
+        }
+        current = new URL(location, current);
+    }
+    throw new Error("Excessive stream redirects");
+}
+
+function proxiedMediaUrl(requestUrl: string, target: URL): string {
+    const proxyUrl = new URL(requestUrl);
+    proxyUrl.searchParams.set("target", target.toString());
+    return proxyUrl.toString();
+}
+
+export async function GET(request: Request, context: RouteContext) {
     const { token, path } = await context.params;
     if (!verifyVxParserToken(token)) {
         return NextResponse.json({ error: "Ungültiger Stream-Link." }, { status: 401 });
@@ -18,47 +76,59 @@ export async function GET(_request: Request, context: RouteContext) {
         path[0] !== "live" ||
         path[1] !== "debridui" ||
         path[2] !== "pass" ||
-        !/^[A-Za-z0-9_-]+\.(?:m3u8|ts)$/.test(path[3])
+        !/^[A-Za-z0-9_-]+\\.(?:m3u8|ts)$/.test(path[3])
     ) {
         return NextResponse.json({ error: "Ungültiger VXParser-Streampfad." }, { status: 400 });
     }
 
     try {
-        const isManifest = path[3].endsWith(".m3u8");
-        const upstream = await fetch(`http://127.0.0.1:8080/${path.join("/")}`, {
-            method: "GET",
-            cache: "no-store",
-            redirect: "follow",
-            headers: {
-                "Accept": isManifest
-                    ? "application/vnd.apple.mpegurl, application/x-mpegURL, */*"
-                    : "*/*",
-                // Match the user agent used by the successful Vavoo stream probes.
-                "User-Agent": "Mozilla/5.0",
-            },
-            signal: AbortSignal.timeout(30000),
-        });
+        const requestUrl = new URL(request.url);
+        const targetParam = requestUrl.searchParams.get("target");
+        if (targetParam && targetParam.length > 4096) {
+            return NextResponse.json({ error: "Ungültiges Medienziel." }, { status: 400 });
+        }
+
+        const targetUrl = targetParam ? new URL(targetParam) : null;
+        const isManifest = targetUrl
+            ? targetUrl.pathname.toLowerCase().endsWith(".m3u8")
+            : path[3].endsWith(".m3u8");
+        if (targetUrl && !isAllowedMediaUrl(targetUrl)) {
+            return NextResponse.json({ error: "Nicht erlaubtes Medienziel." }, { status: 403 });
+        }
+
+        const startUrl = targetUrl ?? new URL(`http://127.0.0.1:8080/${path.join("/")}`);
+        const headers: Record<string, string> = {
+            Accept: isManifest
+                ? "application/vnd.apple.mpegurl, application/x-mpegURL, */*"
+                : "*/*",
+            "User-Agent": "Mozilla/5.0",
+        };
+        const range = request.headers.get("range");
+        if (range) headers.Range = range;
+
+        const { response: upstream, finalUrl } = await fetchWithSafeRedirects(
+            startUrl,
+            headers,
+            !targetUrl
+        );
 
         if (!upstream.ok || !upstream.body) {
             console.warn("[vxparser] Stream proxy upstream unavailable", {
-                streamId: path[3].replace(/\.(?:m3u8|ts)$/, ""),
+                streamId: path[3].replace(/\\.(?:m3u8|ts)$/, ""),
                 status: upstream.status,
                 contentType: upstream.headers.get("content-type") || "unknown",
             });
             return NextResponse.json({ error: "VXParser-Livestream ist nicht verfügbar." }, { status: 502 });
         }
 
-        const finalUrl = new URL(upstream.url);
-        if (finalUrl.protocol !== "https:") {
-            console.warn("[vxparser] Stream proxy rejected non-HTTPS final URL");
-            return NextResponse.json({ error: "VXParser lieferte ein unsicheres Streamziel." }, { status: 502 });
-        }
-
         if (isManifest) {
             const manifest = await upstream.text();
+            if (Buffer.byteLength(manifest) > MAX_MANIFEST_BYTES) {
+                return NextResponse.json({ error: "HLS-Wiedergabeliste ist zu groß." }, { status: 502 });
+            }
             if (!manifest.trimStart().startsWith("#EXTM3U")) {
                 console.warn("[vxparser] Stream proxy received a non-HLS response", {
-                    streamId: path[3].replace(/\.m3u8$/, ""),
+                    streamId: path[3].replace(/\\.(?:m3u8|ts)$/, ""),
                     contentType: upstream.headers.get("content-type") || "unknown",
                     bytes: Buffer.byteLength(manifest),
                 });
@@ -66,29 +136,29 @@ export async function GET(_request: Request, context: RouteContext) {
             }
 
             let uriCount = 0;
-            const absoluteManifest = manifest
-                .split(/\r?\n/)
+            const proxiedManifest = manifest
+                .split(/\\r?\\n/)
                 .map((line) => {
                     const trimmed = line.trim();
                     if (!trimmed) return line;
                     if (trimmed.startsWith("#")) {
                         return line.replace(/URI="([^"]+)"/g, (_match, uri: string) => {
+                            const mediaUrl = new URL(uri, finalUrl);
                             uriCount++;
-                            return `URI="${new URL(uri, finalUrl).toString()}"`;
+                            return `URI="${proxiedMediaUrl(request.url, mediaUrl)}"`;
                         });
                     }
+                    const mediaUrl = new URL(trimmed, finalUrl);
                     uriCount++;
-                    return new URL(trimmed, finalUrl).toString();
+                    return proxiedMediaUrl(request.url, mediaUrl);
                 })
-                .join("\n");
+                .join("\\n");
 
             console.info("[vxparser] HLS manifest proxied", {
-                streamId: path[3].replace(/\.m3u8$/, ""),
-                finalHost: finalUrl.hostname,
-                bytes: Buffer.byteLength(absoluteManifest),
+                streamId: path[3].replace(/\\.(?:m3u8|ts)$/, ""),
                 mediaReferences: uriCount,
             });
-            return new Response(absoluteManifest, {
+            return new Response(proxiedManifest, {
                 headers: {
                     "Content-Type": "application/vnd.apple.mpegurl",
                     "Cache-Control": "no-store",
@@ -97,18 +167,23 @@ export async function GET(_request: Request, context: RouteContext) {
             });
         }
 
-        console.info("[vxparser] HLS media segment proxied", {
-            streamId: path[3].replace(/\.ts$/, ""),
+        console.info("[vxparser] HLS media resource proxied", {
+            streamId: path[3].replace(/\\.(?:m3u8|ts)$/, ""),
             status: upstream.status,
             contentType: upstream.headers.get("content-type") || "unknown",
         });
+        const responseHeaders = new Headers({
+            "Content-Type": upstream.headers.get("content-type") || "application/octet-stream",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        });
+        for (const name of ["content-length", "content-range", "accept-ranges"]) {
+            const value = upstream.headers.get(name);
+            if (value) responseHeaders.set(name, value);
+        }
         return new Response(upstream.body, {
             status: upstream.status,
-            headers: {
-                "Content-Type": upstream.headers.get("content-type") || "video/mp2t",
-                "Cache-Control": "no-store",
-                "X-Content-Type-Options": "nosniff",
-            },
+            headers: responseHeaders,
         });
     } catch (error) {
         console.error("[vxparser] Stream proxy failed", {
