@@ -286,8 +286,8 @@ async def _start_epg_refresh():
         # The pinned grabber supports only Magenta (m) and TV Spielfilm (t).
         # Its legacy DB default "Vavoo" matches neither branch and silently
         # produces an empty guide. Use TV Spielfilm for this German-language test.
-        common.set_setting("epg_provider", "t")
-        print("[EPG] Starting explicit XMLTV refresh provider=tvspielfilm", flush=True)
+        common.set_setting("epg_provider", "m")
+        print("[EPG] Starting explicit XMLTV refresh provider=magenta", flush=True)
 
         existing = services.proc.get("epg_p")
         if existing is not None and existing.is_alive():
