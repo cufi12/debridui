@@ -92,7 +92,18 @@ _AUTH_PATTERN = re.compile(
     re.DOTALL,
 )
 _AUTH_REPLACEMENT = '''    _data = {"token":"","reason":"boot","locale":"de","theme":"dark","metadata":{"device":{"type":"desktop","uniqueId":""},"os":{"name":"win32","version":"Windows 10 Education","abis":["x64"],"host":"DESKTOP-JN65HTI"},"app":{"platform":"electron"},"version":{"package":"app.lokke.main","binary":"1.0.19","js":"1.0.19"}},"appFocusTime":173,"playerActive":False,"playDuration":0,"devMode":True,"hasAddon":True,"castConnected":False,"package":"app.lokke.main","version":"1.0.19","process":"app","firstAppStart":1770751158625,"lastAppStart":1770751158625,"ipLocation":0,"adblockEnabled":True,"proxy":{"supported":["ss"],"engine":"cu","enabled":False,"autoServer":True,"id":0},"iap":{"supported":False}}
-    req = requests.post('https://www.lokke.app/api/app/ping', json=_data, headers=_headers).json()'''
+    _auth_response = requests.post('https://www.lokke.app/api/app/ping', json=_data, headers=_headers, timeout=(5, 20))
+    try:
+        _auth_payload = _auth_response.json()
+    except ValueError:
+        _auth_payload = {}
+    print(
+        f"[vxparser] Vavoo auth handshake host=lokke.app status={_auth_response.status_code} "
+        f"json_keys={sorted(_auth_payload.keys()) if isinstance(_auth_payload, dict) else []} "
+        f"addonSig_present={bool(_auth_payload.get('addonSig')) if isinstance(_auth_payload, dict) else False}",
+        flush=True,
+    )
+    req = _auth_payload'''
 
 
 def patch_vavoo_auth(vavoo_file: str | Path) -> None:
