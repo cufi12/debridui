@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vxparser_compat import patch_vavoo_catalog
+from vxparser_compat import patch_vavoo_auth, patch_vavoo_catalog
 
 
 class PatchVavooCatalogTests(unittest.TestCase):
@@ -29,6 +29,34 @@ def sky_dbfill():
             self.assertIn("vto-cluster/mediahubmx-catalog.json", patched)
             patch_vavoo_catalog(path)
             self.assertEqual(path.read_text(encoding="utf-8"), patched)
+
+
+    def test_patches_legacy_watched_signature_handshake(self):
+        source = '''import requests
+def getWatchedSig():
+    _headers = {}
+    _data = {"token":"legacy","reason":"player.enter"}
+    req = requests.post('https://www.vavoo.tv/api/app/ping', json=_data, headers=_headers).json()
+    sig = req.get("addonSig")
+    return sig
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "vavoo.py"
+            path.write_text(source, encoding="utf-8")
+            patch_vavoo_auth(path)
+            patched = path.read_text(encoding="utf-8")
+            self.assertIn("https://www.lokke.app/api/app/ping", patched)
+            self.assertIn('"app.lokke.main"', patched)
+            self.assertNotIn('"token":"legacy"', patched)
+            patch_vavoo_auth(path)
+            self.assertEqual(path.read_text(encoding="utf-8"), patched)
+
+    def test_fails_closed_on_unknown_watched_signature_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "vavoo.py"
+            path.write_text("def getWatchedSig(): return None\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "legacy watched-signature handshake"):
+                patch_vavoo_auth(path)
 
     def test_fails_closed_on_unrecognized_upstream_source(self):
         with tempfile.TemporaryDirectory() as directory:
