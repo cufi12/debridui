@@ -146,11 +146,11 @@ def _session_request_with_timeout(self, method, url, **kwargs):
     except Exception as exc:
         if is_vavoo_request:
             elapsed = _request_time.monotonic() - started
-            print(f"[STREAM] session request failed host={host} method={method} elapsed={elapsed:.1f}s error={type(exc).__name__}: {exc}", flush=True)
+            print(f"[STREAM] session request failed host={host} path={urlsplit(target).path} method={method} elapsed={elapsed:.1f}s error={type(exc).__name__}: {exc}", flush=True)
         raise
     if is_vavoo_request:
         elapsed = _request_time.monotonic() - started
-        print(f"[STREAM] session response host={host} method={method} status={response.status_code} elapsed={elapsed:.1f}s", flush=True)
+        print(f"[STREAM] session response host={host} path={urlsplit(target).path} method={method} status={response.status_code} elapsed={elapsed:.1f}s", flush=True)
     return response
 requests.sessions.Session.request = _session_request_with_timeout
 
