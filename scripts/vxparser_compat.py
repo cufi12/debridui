@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 
 _OLD = """        r = requests.post("https://vavoo.to/vto-cluster/mediahubmx-catalog.json", data=json.dumps(_data), headers=_headers).json()
@@ -60,3 +61,27 @@ def patch_vavoo_catalog(vavoo_file: str | Path) -> None:
             f"Unsupported VXParser vavoo.py: expected exactly one vto catalog iterator, found {count}"
         )
     path.write_text(source.replace(_OLD, _NEW, 1), encoding="utf-8")
+
+
+_AUTH_PATTERN = re.compile(
+    r'    _data = \{"token":.*?\n'
+    r"    req = requests\.post\('https://www\.vavoo\.tv/api/app/ping', "
+    r'json=_data, headers=_headers\)\.json\(\)',
+    re.DOTALL,
+)
+_AUTH_REPLACEMENT = '''    _data = {"token":"","reason":"boot","locale":"de","theme":"dark","metadata":{"device":{"type":"desktop","uniqueId":""},"os":{"name":"win32","version":"Windows 10 Education","abis":["x64"],"host":"DESKTOP-JN65HTI"},"app":{"platform":"electron"},"version":{"package":"app.lokke.main","binary":"1.0.19","js":"1.0.19"}},"appFocusTime":173,"playerActive":False,"playDuration":0,"devMode":True,"hasAddon":True,"castConnected":False,"package":"app.lokke.main","version":"1.0.19","process":"app","firstAppStart":1770751158625,"lastAppStart":1770751158625,"ipLocation":0,"adblockEnabled":True,"proxy":{"supported":["ss"],"engine":"cu","enabled":False,"autoServer":True,"id":0},"iap":{"supported":False}}
+    req = requests.post('https://www.lokke.app/api/app/ping', json=_data, headers=_headers).json()'''
+
+
+def patch_vavoo_auth(vavoo_file: str | Path) -> None:
+    """Use the current Vavoo/Lokke watched-signature handshake for catalog and stream requests."""
+    path = Path(vavoo_file)
+    source = path.read_text(encoding="utf-8")
+    if "https://www.lokke.app/api/app/ping" in source and '"app.lokke.main"' in source:
+        return
+    matches = list(_AUTH_PATTERN.finditer(source))
+    if len(matches) != 1:
+        raise RuntimeError(
+            f"Unsupported VXParser vavoo.py: expected exactly one legacy watched-signature handshake, found {len(matches)}"
+        )
+    path.write_text(_AUTH_PATTERN.sub(_AUTH_REPLACEMENT, source, count=1), encoding="utf-8")
