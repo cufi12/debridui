@@ -139,7 +139,17 @@ export async function GET(request: Request, context: RouteContext) {
             return NextResponse.json({ error: "VXParser-Livestream ist nicht verfügbar." }, { status: 502 });
         }
 
-        if (isManifest) {
+        // Vavoo may return an HLS manifest even when VXParser's legacy
+        // catalog exposes the entry as a .ts URL. Detect the actual upstream
+        // response, not only the requested filename, or the player receives
+        // an HLS playlist mislabeled as a transport-stream resource.
+        const upstreamContentType = upstream.headers.get("content-type") || "";
+        const isManifestResponse =
+            isManifest ||
+            finalUrl.pathname.toLowerCase().endsWith(".m3u8") ||
+            /(?:mpegurl|vnd\.apple\.mpegurl)/i.test(upstreamContentType);
+
+        if (isManifestResponse) {
             const manifest = await upstream.text();
             if (Buffer.byteLength(manifest) > MAX_MANIFEST_BYTES) {
                 return NextResponse.json({ error: "HLS-Wiedergabeliste ist zu groß." }, { status: 502 });
