@@ -76,7 +76,7 @@ export async function GET(request: Request, context: RouteContext) {
         path[0] !== "live" ||
         path[1] !== "debridui" ||
         path[2] !== "pass" ||
-        !/^[A-Za-z0-9_-]+\\.(?:m3u8|ts)$/.test(path[3])
+        !/^[A-Za-z0-9_-]+\.(?:m3u8|ts)$/.test(path[3])
     ) {
         return NextResponse.json({ error: "Ungültiger VXParser-Streampfad." }, { status: 400 });
     }
@@ -114,7 +114,7 @@ export async function GET(request: Request, context: RouteContext) {
 
         if (!upstream.ok || !upstream.body) {
             console.warn("[vxparser] Stream proxy upstream unavailable", {
-                streamId: path[3].replace(/\\.(?:m3u8|ts)$/, ""),
+                streamId: path[3].replace(/\.(?:m3u8|ts)$/, ""),
                 status: upstream.status,
                 contentType: upstream.headers.get("content-type") || "unknown",
             });
@@ -128,7 +128,7 @@ export async function GET(request: Request, context: RouteContext) {
             }
             if (!manifest.trimStart().startsWith("#EXTM3U")) {
                 console.warn("[vxparser] Stream proxy received a non-HLS response", {
-                    streamId: path[3].replace(/\\.(?:m3u8|ts)$/, ""),
+                    streamId: path[3].replace(/\.(?:m3u8|ts)$/, ""),
                     contentType: upstream.headers.get("content-type") || "unknown",
                     bytes: Buffer.byteLength(manifest),
                 });
@@ -137,7 +137,7 @@ export async function GET(request: Request, context: RouteContext) {
 
             let uriCount = 0;
             const proxiedManifest = manifest
-                .split(/\\r?\\n/)
+                .split(/\r?\n/)
                 .map((line) => {
                     const trimmed = line.trim();
                     if (!trimmed) return line;
@@ -152,10 +152,10 @@ export async function GET(request: Request, context: RouteContext) {
                     uriCount++;
                     return proxiedMediaUrl(request.url, mediaUrl);
                 })
-                .join("\\n");
+                .join("\n");
 
             console.info("[vxparser] HLS manifest proxied", {
-                streamId: path[3].replace(/\\.(?:m3u8|ts)$/, ""),
+                streamId: path[3].replace(/\.(?:m3u8|ts)$/, ""),
                 mediaReferences: uriCount,
             });
             return new Response(proxiedManifest, {
@@ -168,7 +168,7 @@ export async function GET(request: Request, context: RouteContext) {
         }
 
         console.info("[vxparser] HLS media resource proxied", {
-            streamId: path[3].replace(/\\.(?:m3u8|ts)$/, ""),
+            streamId: path[3].replace(/\.(?:m3u8|ts)$/, ""),
             status: upstream.status,
             contentType: upstream.headers.get("content-type") || "unknown",
         });
