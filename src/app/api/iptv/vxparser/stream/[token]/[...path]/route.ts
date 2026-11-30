@@ -23,7 +23,7 @@ export async function GET(_request: Request, context: RouteContext) {
         path[0] !== "live" ||
         path[1] !== "debridui" ||
         path[2] !== "pass" ||
-        !/^[A-Za-z0-9_-]+\\.(?:m3u8|ts)$/.test(path[3])
+        !/^[A-Za-z0-9_-]+\.(?:m3u8|ts)$/.test(path[3])
     ) {
         return NextResponse.json({ error: "Ungültiger VXParser-Streampfad." }, { status: 400 });
     }
