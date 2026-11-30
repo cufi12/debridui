@@ -101,6 +101,7 @@ async def _run_refresh_pipeline(run_id):
 
 
 async def _diagnose_live_sources():
+    verified_segments = 0
     try:
         connection = sqlite3.connect(common.db1, timeout=5)
         connection.row_factory = sqlite3.Row
@@ -199,6 +200,8 @@ async def _diagnose_live_sources():
                                             f"bytes={len(segment_chunk)}",
                                             flush=True,
                                         )
+                                        if segment.status_code in (200, 206) and len(segment_chunk) > 0 and not segment_chunk.lstrip().startswith(b"#EXTM3U"):
+                                            verified_segments += 1
                                 else:
                                     print(f"[STREAM] segment probe id={row['id']} no media URI in manifest", flush=True)
                     except Exception as probe_error:
@@ -209,8 +212,12 @@ async def _diagnose_live_sources():
                         )
             except Exception as exc:
                 print(f"[STREAM] live endpoint id={row['id']} failed error={type(exc).__name__}: {exc}", flush=True)
+        if verified_segments == 0:
+            raise RuntimeError("Kein geprüfter Vavoo-HLS-Medienabschnitt war abrufbar.")
+        print(f"[STREAM] verified playable HLS segments={verified_segments}", flush=True)
     except Exception as exc:
         print(f"[STREAM] post-refresh check unavailable error={type(exc).__name__}: {exc}", flush=True)
+        raise
 
 
 def _diagnose_live_api():
