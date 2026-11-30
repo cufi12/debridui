@@ -54,10 +54,11 @@ _common_file = Path(package_dir) / "utils" / "common.py"
 sanitize_embedded_credentials(_common_file)
 
 # Guard the upstream catalog parser against transient Vavoo error payloads.
-from vxparser_compat import patch_vavoo_auth, patch_vavoo_catalog
+from vxparser_compat import patch_vavoo_auth, patch_vavoo_catalog, patch_vavoo_legacy_feed
 _vavoo_file = Path(package_dir) / "utils" / "vavoo.py"
 patch_vavoo_auth(_vavoo_file)
 patch_vavoo_catalog(_vavoo_file)
+patch_vavoo_legacy_feed(_vavoo_file)
 print("[vxparser] Applied current Vavoo watched-signature compatibility patch", flush=True)
 
 import utils.common as common
