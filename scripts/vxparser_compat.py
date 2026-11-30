@@ -150,3 +150,29 @@ def patch_vavoo_auth(vavoo_file: str | Path) -> None:
             f"Unsupported VXParser vavoo.py: expected exactly one legacy watched-signature handshake, found {len(matches)}"
         )
     path.write_text(_AUTH_PATTERN.sub(_AUTH_REPLACEMENT, source, count=1), encoding="utf-8")
+
+
+_LEGACY_FEED_OLD = "    channel = json.loads(content)\n"
+_LEGACY_FEED_NEW = """    channel = json.loads(content)
+    _feed_count = len(channel) if isinstance(channel, list) else 0
+    _feed_url_count = sum(1 for _item in channel if isinstance(_item, dict) and _item.get("url")) if isinstance(channel, list) else 0
+    _feed_groups = sorted({str(_item.get("group", "")) for _item in channel if isinstance(_item, dict) and _item.get("group")}) if isinstance(channel, list) else []
+    print(
+        f"[vxparser] Vavoo legacy live feed items={_feed_count} urls={_feed_url_count} groups={len(_feed_groups)}",
+        flush=True,
+    )
+"""
+
+
+def patch_vavoo_legacy_feed(vavoo_file: str | Path) -> None:
+    """Log only aggregate counts from the legacy live feed, never channel URLs."""
+    path = Path(vavoo_file)
+    source = path.read_text(encoding="utf-8")
+    if "[vxparser] Vavoo legacy live feed items=" in source:
+        return
+    count = source.count(_LEGACY_FEED_OLD)
+    if count != 1:
+        raise RuntimeError(
+            f"Unsupported VXParser vavoo.py: expected exactly one legacy live feed parser, found {count}"
+        )
+    path.write_text(source.replace(_LEGACY_FEED_OLD, _LEGACY_FEED_NEW, 1), encoding="utf-8")
