@@ -24,7 +24,11 @@ function m3uAttribute(value: unknown): string {
  */
 export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: string): Promise<string> {
     const apiBase = "http://127.0.0.1:8080/player_api.php?username=debridui&password=pass&action=";
-    const [categoriesResponse, streamsResponse] = await Promise.all([
+    const [healthResponse, categoriesResponse, streamsResponse] = await Promise.all([
+        fetch("http://127.0.0.1:8080/debridui/health", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(5000),
+        }),
         fetch(apiBase + "get_live_categories", {
             cache: "no-store",
             signal: AbortSignal.timeout(15000),
@@ -35,9 +39,15 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
         }),
     ]);
 
-    if (!categoriesResponse.ok || !streamsResponse.ok) {
+    if (!healthResponse.ok || !categoriesResponse.ok || !streamsResponse.ok) {
         throw new Error("VXParser konnte die Live-Sender nicht abrufen.");
     }
+
+    const health = (await healthResponse.json()) as { liveTransport?: string };
+    if (health.liveTransport !== "hls" && health.liveTransport !== "ts") {
+        throw new Error("VXParser meldet keinen unterstützten Live-Transport.");
+    }
+    const streamExtension = health.liveTransport === "ts" ? "ts" : "m3u8";
 
     const categories = (await categoriesResponse.json()) as LiveCategory[];
     const streams = (await streamsResponse.json()) as LiveStream[];
@@ -74,7 +84,7 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
                 '",' +
                 name
         );
-        lines.push(proxyPrefix + "live/debridui/pass/" + streamId + ".m3u8");
+        lines.push(proxyPrefix + "live/debridui/pass/" + streamId + "." + streamExtension);
     }
 
     if (lines.length === 1) {
