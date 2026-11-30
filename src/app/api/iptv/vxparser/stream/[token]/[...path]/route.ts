@@ -13,12 +13,30 @@ const MAX_MANIFEST_BYTES = 1024 * 1024;
 function isAllowedMediaUrl(url: URL): boolean {
     const host = url.hostname.toLowerCase();
     const allowedHost = MEDIA_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+    // Vavoo redirects its signed HLS manifests to public edge IPv4 hosts on
+    // port 8008. Permit only public IPv4 media endpoints and the live path;
+    // never permit private, loopback, link-local, or reserved address ranges.
+    const octets = host.split(".").map(Number);
+    const isIpv4 = octets.length === 4 && octets.every((part) =>
+        Number.isInteger(part) && part >= 0 && part <= 255
+    );
+    const [a, b] = octets;
+    const isPublicIpv4 = isIpv4 &&
+        a !== 0 && a !== 10 && a !== 127 && a < 224 &&
+        !(a === 100 && b >= 64 && b <= 127) &&
+        !(a === 169 && b === 254) &&
+        !(a === 172 && b >= 16 && b <= 31) &&
+        !(a === 192 && (b === 0 || b === 168)) &&
+        !(a === 198 && (b === 18 || b === 19)) &&
+        !(a === 203 && b === 0);
+    const allowedVavooEdge = isPublicIpv4 && url.port === "8008" &&
+        url.pathname.toLowerCase().startsWith("/live");
     return (
-        allowedHost &&
+        (allowedHost || allowedVavooEdge) &&
         (url.protocol === "https:" || url.protocol === "http:") &&
         !url.username &&
         !url.password &&
-        (!url.port || url.port === "80" || url.port === "443")
+        (allowedVavooEdge || !url.port || url.port === "80" || url.port === "443")
     );
 }
 
