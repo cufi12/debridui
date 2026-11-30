@@ -13,7 +13,11 @@ _OLD = """        r = requests.post("https://vavoo.to/vto-cluster/mediahubmx-cat
             channels.append(item)
         if nextCursor: _getchannels(group, filter, nextCursor)
 """
-_NEW = """        payload = None
+_NEW = """        _legacy_feed_count = cur1.execute("SELECT COUNT(*) FROM channel WHERE url IS NOT NULL AND url != ''").fetchone()[0]
+        if _legacy_feed_count:
+            print(f"[vxparser] Legacy live feed has {_legacy_feed_count} entries; skipping failing HLS catalog requests", flush=True)
+            return
+        payload = None
         last_error = "catalog response did not contain an items list"
         # VXParser 1.4.8 used the vto-cluster catalog, while current upstream
         # has returned to the legacy IPTV catalog. Try both API generations;
