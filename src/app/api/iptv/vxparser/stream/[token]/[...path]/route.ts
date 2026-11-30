@@ -8,8 +8,9 @@ type RouteContext = { params: Promise<{ token: string; path: string[] }> };
 
 /**
  * Resolve a signed DebridUI VXParser stream URL through the local VxParser
- * service. Only the fixed internal live path is accepted; arbitrary proxy
- * targets and caller-supplied query strings are never forwarded.
+ * service. Follow Vavoo's server-side redirects so VLC does not need to
+ * reproduce VXParser's redirect/session handling. Relative HLS references
+ * are made absolute against the final manifest URL.
  */
 export async function GET(_request: Request, context: RouteContext) {
     const { token, path } = await context.params;
@@ -32,43 +33,59 @@ export async function GET(_request: Request, context: RouteContext) {
         const upstream = await fetch(`http://127.0.0.1:8080/${path.join("/")}`, {
             method: "GET",
             cache: "no-store",
-            redirect: "manual",
+            redirect: "follow",
+            headers: {
+                "Accept": path[3].endsWith(".m3u8") ? "application/vnd.apple.mpegurl, application/x-mpegURL, */*" : "*/*",
+                "User-Agent": "Mozilla/5.0 (compatible; DebridUI-VXParser/1.0)",
+            },
             signal: AbortSignal.timeout(30000),
         });
-
-        if (upstream.status >= 300 && upstream.status < 400) {
-            const location = upstream.headers.get("location");
-            if (!location) {
-                return NextResponse.json({ error: "VXParser lieferte kein Streamziel." }, { status: 502 });
-            }
-            let target: URL;
-            try {
-                target = new URL(location);
-            } catch {
-                return NextResponse.json({ error: "Ungültiges Streamziel von VXParser." }, { status: 502 });
-            }
-            if (target.protocol !== "https:") {
-                return NextResponse.json({ error: "Unsicheres Streamziel von VXParser." }, { status: 502 });
-            }
-            return new Response(null, {
-                status: upstream.status,
-                headers: {
-                    Location: target.toString(),
-                    "Cache-Control": "no-store",
-                    "X-Content-Type-Options": "nosniff",
-                },
-            });
-        }
 
         if (!upstream.ok || !upstream.body) {
             console.warn("[vxparser] Stream proxy upstream unavailable", { status: upstream.status });
             return NextResponse.json({ error: "VXParser-Livestream ist nicht verfügbar." }, { status: 502 });
         }
 
+        const finalUrl = new URL(upstream.url);
+        if (finalUrl.protocol !== "https:") {
+            return NextResponse.json({ error: "VXParser lieferte ein unsicheres Streamziel." }, { status: 502 });
+        }
+
+        if (path[3].endsWith(".m3u8")) {
+            const manifest = await upstream.text();
+            if (!manifest.trimStart().startsWith("#EXTM3U")) {
+                console.warn("[vxparser] Stream proxy received a non-HLS response", {
+                    status: upstream.status,
+                    contentType: upstream.headers.get("content-type") || "unknown",
+                });
+                return NextResponse.json({ error: "VXParser lieferte keine gültige HLS-Wiedergabeliste." }, { status: 502 });
+            }
+
+            const absoluteManifest = manifest
+                .split(/\r?\n/)
+                .map((line) => {
+                    const trimmed = line.trim();
+                    if (!trimmed) return line;
+                    if (trimmed.startsWith("#")) {
+                        return line.replace(/URI="([^"]+)"/g, (_match, uri: string) => `URI="${new URL(uri, finalUrl).toString()}"`);
+                    }
+                    return new URL(trimmed, finalUrl).toString();
+                })
+                .join("\n");
+
+            return new Response(absoluteManifest, {
+                headers: {
+                    "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            });
+        }
+
         return new Response(upstream.body, {
             status: upstream.status,
             headers: {
-                "Content-Type": upstream.headers.get("content-type") || "application/octet-stream",
+                "Content-Type": upstream.headers.get("content-type") || "video/mp2t",
                 "Cache-Control": "no-store",
                 "X-Content-Type-Options": "nosniff",
             },
