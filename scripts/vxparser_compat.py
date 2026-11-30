@@ -15,28 +15,50 @@ _OLD = """        r = requests.post("https://vavoo.to/vto-cluster/mediahubmx-cat
 """
 _NEW = """        payload = None
         last_error = "catalog response did not contain an items list"
-        for attempt in range(3):
-            try:
-                response = requests.post(
-                    "https://vavoo.to/vto-cluster/mediahubmx-catalog.json",
-                    data=json.dumps(_data),
-                    headers=_headers,
-                    timeout=(5, 20),
-                )
-                response.raise_for_status()
-                candidate = response.json()
-                if isinstance(candidate, dict) and isinstance(candidate.get("items"), list):
-                    payload = candidate
-                    break
-                last_error = f"unexpected catalog payload (HTTP {response.status_code})"
-            except (requests.RequestException, ValueError) as exc:
-                last_error = f"{type(exc).__name__}: {exc}"
-            if attempt < 2:
-                time.sleep(attempt + 1)
+        # VXParser 1.4.8 used the vto-cluster catalog, while current upstream
+        # has returned to the legacy IPTV catalog. Try both API generations;
+        # never turn an HTTP error page into an empty/invalid playlist.
+        catalog_requests = [
+            ("https://vavoo.to/vto-cluster/mediahubmx-catalog.json", _data),
+            ("https://vavoo.to/mediahubmx-catalog.json", {
+                **_data, "catalogId": "iptv", "id": "iptv"
+            }),
+        ]
+        for endpoint, catalog_data in catalog_requests:
+            for attempt in range(3):
+                try:
+                    response = requests.post(
+                        endpoint,
+                        data=json.dumps(catalog_data),
+                        headers=_headers,
+                        timeout=(5, 20),
+                    )
+                    response.raise_for_status()
+                    candidate = response.json()
+                    if isinstance(candidate, dict) and isinstance(candidate.get("items"), list):
+                        payload = candidate
+                        print(
+                            f"[vxparser] Vavoo catalog ok group={group!r} "
+                            f"endpoint={endpoint.rsplit('/', 1)[-1]} items={len(candidate['items'])}",
+                            flush=True,
+                        )
+                        break
+                    last_error = f"unexpected catalog payload (HTTP {response.status_code})"
+                except (requests.RequestException, ValueError) as exc:
+                    last_error = f"{type(exc).__name__}: {exc}"
+                if attempt < 2:
+                    time.sleep(attempt + 1)
+            if payload is not None:
+                break
+            print(
+                f"[vxparser] Vavoo catalog endpoint failed group={group!r} "
+                f"endpoint={endpoint.rsplit('/', 1)[-1]}: {last_error}",
+                flush=True,
+            )
         if payload is None:
             print(
                 f"[vxparser] Vavoo catalog unavailable for group={group!r}; "
-                f"skipping this group after 3 attempts: {last_error}",
+                f"skipping this group after both API generations: {last_error}",
                 flush=True,
             )
             return
