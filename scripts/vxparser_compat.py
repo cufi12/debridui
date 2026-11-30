@@ -33,6 +33,24 @@ _NEW = """        payload = None
                         headers=_headers,
                         timeout=(5, 20),
                     )
+                    from urllib.parse import urlsplit
+                    print(
+                        f"[vxparser] Vavoo catalog request host={urlsplit(endpoint).hostname} "
+                        f"path={urlsplit(endpoint).path} group={group!r} attempt={attempt + 1} "
+                        f"catalogId={catalog_data.get('catalogId')!r} id={catalog_data.get('id')!r} "
+                        f"language={catalog_data.get('language')!r} region={catalog_data.get('region')!r} "
+                        f"cursor_type={type(catalog_data.get('cursor')).__name__} "
+                        f"payload_keys={sorted(catalog_data.keys())}",
+                        flush=True,
+                    )
+                    print(
+                        f"[vxparser] Vavoo catalog response status={response.status_code} "
+                        f"content_type={response.headers.get('content-type', '')!r} "
+                        f"content_length={response.headers.get('content-length', '')!r} "
+                        f"server={response.headers.get('server', '')!r} "
+                        f"cf_ray={response.headers.get('cf-ray', '')!r}",
+                        flush=True,
+                    )
                     response.raise_for_status()
                     candidate = response.json()
                     if isinstance(candidate, dict) and isinstance(candidate.get("items"), list):
