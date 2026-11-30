@@ -251,17 +251,22 @@ async def _restore_empty_channel_catalog():
     # the upstream SQLite channel catalog may be empty, so rebuild it once.
     try:
         connection = sqlite3.connect(common.db1, timeout=5)
-        count = connection.execute(
+        hls_count = connection.execute(
             "SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != ''"
+        ).fetchone()[0]
+        ts_count = connection.execute(
+            "SELECT COUNT(*) FROM channel WHERE url IS NOT NULL AND url != ''"
         ).fetchone()[0]
         connection.close()
     except Exception as exc:
         print(f"[vxparser] Could not inspect live channel catalog: {type(exc).__name__}: {exc}", flush=True)
         return
-    if count:
+    if hls_count or ts_count:
         global _LIVE_TRANSPORT_READY
         _LIVE_TRANSPORT_READY = True
-        print(f"[vxparser] Live channel catalog already contains {count} HLS channels", flush=True)
+        transport = "HLS" if hls_count else "legacy TS"
+        count = hls_count if hls_count else ts_count
+        print(f"[vxparser] Live channel catalog already contains {count} {transport} channels", flush=True)
         return
     if not _refresh_lock.acquire(blocking=False):
         print("[vxparser] Initial channel catalog refresh skipped: another refresh is active", flush=True)
@@ -333,10 +338,13 @@ async def _start_epg_refresh():
 
 @app.get("/debridui/health")
 async def debridui_health():
+    transport = str(common.get_setting("xtream_codec") or "").strip().lower()
+    live_transport = "hls" if transport == "h" else "ts" if transport == "t" else None
     return {
         "ok": True,
         "service": "vxparser",
-        "liveTransport": "hls",
+        "liveTransport": live_transport,
+        "liveReady": _LIVE_TRANSPORT_READY,
     }
 
 
