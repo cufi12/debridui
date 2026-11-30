@@ -57,19 +57,23 @@ async def _run_refresh_pipeline(run_id):
             hls_count = connection.execute(
                 "SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != ''"
             ).fetchone()[0]
+            ts_count = connection.execute(
+                "SELECT COUNT(*) FROM channel WHERE url IS NOT NULL AND url != ''"
+            ).fetchone()[0]
         finally:
             connection.close()
 
-        # Keep VXParser in HLS mode even when the upstream catalog is empty.
-        # This is fail-closed: a Vavoo catalog outage must not silently switch
-        # the public playlist to a different, incompatible transport.
-        common.set_setting("xtream_codec", "h")
-        if hls_count == 0:
-            raise RuntimeError(
-                "Vavoo hat keine HLS-Live-Daten geliefert; "
-                "TS-Fallback wird für DebridUI nicht als HLS ausgegeben."
-            )
-        print(f"[vxparser] HLS catalog ready with {hls_count} live channels", flush=True)
+        # Prefer native HLS. If the HLS catalog is down, test the independently
+        # populated TS feed and expose it only with a matching .ts playlist URL.
+        if hls_count:
+            transport = "h"
+            print(f"[vxparser] HLS catalog available with {hls_count} live channels", flush=True)
+        elif ts_count:
+            transport = "t"
+            print(f"[vxparser] HLS catalog empty; testing legacy TS feed with {ts_count} candidates", flush=True)
+        else:
+            raise RuntimeError("Vavoo hat weder HLS- noch TS-Live-Daten geliefert.")
+        common.set_setting("xtream_codec", transport)
 
         # sky_m3u8 reads and updates the same channel SQLite database as
         # sky_dbfill, so it must only start after the DB fill has completed.
@@ -102,16 +106,18 @@ async def _diagnose_live_sources():
     try:
         connection = sqlite3.connect(common.db1, timeout=5)
         connection.row_factory = sqlite3.Row
+        transport = str(common.get_setting("xtream_codec"))
+        column = "url" if transport == "t" else "hls"
         rows = connection.execute(
-            "SELECT id FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id LIMIT 3"
+            f"SELECT id FROM channel WHERE {column} IS NOT NULL AND {column} != '' ORDER BY id LIMIT 3"
         ).fetchall()
         connection.close()
-        print(f"[STREAM] post-refresh check found {len(rows)} HLS channel(s)", flush=True)
+        print(f"[STREAM] post-refresh check found {len(rows)} stream(s) transport={transport}", flush=True)
         for row in rows:
             try:
                 # Invoke the actual FastAPI live endpoint function on the
                 # server thread so its SQLite connection remains thread-safe.
-                link = await api.live("debridui", "pass", str(row["id"]), "m3u8")
+                link = await api.live("debridui", "pass", str(row["id"]), "ts" if transport == "t" else "m3u8")
                 host = urlsplit(link).hostname if link else None
                 scheme = urlsplit(link).scheme if link else None
                 print(
@@ -158,13 +164,17 @@ async def _diagnose_live_sources():
                             stream=True,
                             timeout=(5, 15),
                         ) as response:
-                            manifest = response.content[:8192]
+                            probe_chunk = next(response.iter_content(chunk_size=1024), b"")
                             probe_host = urlsplit(response.url).hostname or "unknown"
-                            is_hls = manifest.lstrip().startswith(b"#EXTM3U")
+                            is_hls = probe_chunk.lstrip().startswith(b"#EXTM3U")
+                            is_ts = response.status_code in (200, 206) and len(probe_chunk) > 0 and (
+                                response.headers.get("content-type", "").lower().startswith("video/") or
+                                any(probe_chunk[offset] == 0x47 for offset in (0, 188, 376) if offset < len(probe_chunk))
+                            )
                             print(
                                 f"[STREAM] source probe id={row['id']} status={response.status_code} "
                                 f"host={probe_host} content_type={response.headers.get('content-type', 'unknown')} "
-                                f"bytes={len(manifest)} hls={is_hls}",
+                                f"bytes={len(probe_chunk)} hls={is_hls} ts={is_ts}",
                                 flush=True,
                             )
                             if is_hls:
@@ -257,7 +267,11 @@ async def _restore_empty_channel_catalog():
 
 @app.get("/debridui/health")
 async def debridui_health():
-    return {"ok": True, "service": "vxparser"}
+    return {
+        "ok": True,
+        "service": "vxparser",
+        "liveTransport": "ts" if str(common.get_setting("xtream_codec")) == "t" else "hls",
+    }
 
 
 @app.get("/debridui/config")
