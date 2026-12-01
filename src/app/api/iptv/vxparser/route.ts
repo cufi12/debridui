@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { isVxParserAdmin } from "@/lib/iptv/vxparser-admin";
+import { vxParserUrl } from "@/lib/iptv/vxparser-local";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ export async function GET() {
     const access = await requireAdmin();
     if (access.response) return access.response;
     try {
-        const response = await fetch("http://127.0.0.1:8080/debridui/config", {
+        const response = await fetch(vxParserUrl("debridui/config"), {
             cache: "no-store",
             signal: AbortSignal.timeout(5000),
         });
@@ -45,7 +46,7 @@ export async function PUT(request: Request) {
         return NextResponse.json({ error: "Ungültige Anfrage." }, { status: 400 });
     }
     try {
-        const response = await fetch("http://127.0.0.1:8080/debridui/config", {
+        const response = await fetch(vxParserUrl("debridui/config"), {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
