@@ -42,12 +42,12 @@ export async function GET(request: Request, context: RouteContext) {
         path[0] !== "live" ||
         path[1] !== "debridui" ||
         path[2] !== "pass" ||
-        !/^[A-Za-z0-9_-]+\\.(?:m3u8|ts)$/.test(path[3])
+        !/^[A-Za-z0-9_-]+\.(?:m3u8|ts)$/.test(path[3])
     ) {
         return NextResponse.json({ error: "Ungültiger VXParser-Streampfad." }, { status: 400 });
     }
 
-    const streamId = path[3].replace(/\\.(?:m3u8|ts)$/, "");
+    const streamId = path[3].replace(/\.(?:m3u8|ts)$/, "");
     try {
         // Restore the former VLC-compatible hand-off: VXParser resolves the
         // channel, then the browser/VLC follows Vavoo's own media redirect.
