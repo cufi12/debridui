@@ -24,11 +24,26 @@ function m3uAttribute(value: unknown): string {
  */
 export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: string): Promise<string> {
     const apiBase = "http://127.0.0.1:8080/player_api.php?username=debridui&password=pass&action=";
-    const [healthResponse, categoriesResponse, streamsResponse] = await Promise.all([
-        fetch("http://127.0.0.1:8080/debridui/health", {
+    // The VXParser catalog is rebuilt asynchronously after a Render restart.
+    // Do not query Xtream while the SQLite refresh is still populating it: that
+    // creates a false empty playlist (and can contend with the DB writer).
+    const readyDeadline = Date.now() + 75_000;
+    let health: { liveTransport?: string; liveReady?: boolean } | null = null;
+    while (Date.now() < readyDeadline) {
+        const response = await fetch("http://127.0.0.1:8080/debridui/health", {
             cache: "no-store",
             signal: AbortSignal.timeout(5000),
-        }),
+        });
+        if (!response.ok) throw new Error("VXParser health check failed.");
+        health = (await response.json()) as { liveTransport?: string; liveReady?: boolean };
+        if (health.liveReady === true) break;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    if (!health?.liveReady) {
+        throw new Error("VXParser Live-Katalog wird noch aufgebaut. Bitte gleich erneut laden.");
+    }
+
+    const [categoriesResponse, streamsResponse] = await Promise.all([
         fetch(apiBase + "get_live_categories", {
             cache: "no-store",
             signal: AbortSignal.timeout(60000),
@@ -43,7 +58,6 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
         throw new Error("VXParser konnte die Live-Sender nicht abrufen.");
     }
 
-    const health = (await healthResponse.json()) as { liveTransport?: string };
     if (health.liveTransport !== "hls" && health.liveTransport !== "ts") {
         throw new Error("VXParser meldet keinen unterstützten Live-Transport.");
     }
