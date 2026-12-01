@@ -35,7 +35,10 @@ export async function GET(request: Request) {
                 ? gunzipSync(compressed, { maxOutputLength: 120 * 1024 * 1024 })
                 : compressed;
         if (xml.byteLength > 120 * 1024 * 1024 || !xml.subarray(0, 2048).toString("utf8").includes("<tv")) {
-            return NextResponse.json({ error: "Die Online-Quelle hat keine gültige XMLTV-Datei geliefert." }, { status: 502 });
+            return NextResponse.json(
+                { error: "Die Online-Quelle hat keine gültige XMLTV-Datei geliefert." },
+                { status: 502 }
+            );
         }
         return new Response(xml, {
             headers: {
