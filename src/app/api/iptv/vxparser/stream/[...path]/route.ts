@@ -1,17 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyVxParserToken } from "@/lib/iptv/vxparser-token";
-import { VXPARSER_INTERNAL_PASSWORD, VXPARSER_INTERNAL_USERNAME, vxParserUrl } from "@/lib/iptv/vxparser-local";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 function isPrivateHost(hostname: string) {
     const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || host === "0.0.0.0") return true;
+    if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || host === "0.0.0.0") {
+        return true;
+    }
     const parts = host.split(".").map(Number);
-    if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+    if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+        return false;
+    }
     const [a, b] = parts;
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+    return (
+        a === 10 ||
+        a === 127 ||
+        a === 0 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168)
+    );
 }
 
 export async function GET(_request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
@@ -20,11 +30,13 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
     if (!token || !verifyVxParserToken(token) || !upstreamPath.length) {
         return NextResponse.json({ error: "Ungültiger oder fehlender Playlist-Zugriff." }, { status: 401 });
     }
+    // The signed token is only a stream capability. Never expose the bridge's
+    // management/configuration endpoints through this public proxy.
     if (
         !["live", "movie", "series"].includes(upstreamPath[0]) ||
         upstreamPath.length !== 4 ||
-        upstreamPath[1] !== VXPARSER_INTERNAL_USERNAME ||
-        upstreamPath[2] !== VXPARSER_INTERNAL_PASSWORD ||
+        upstreamPath[1] !== "debridui" ||
+        upstreamPath[2] !== "pass" ||
         !/^[A-Za-z0-9_-]+\.m3u8$/i.test(upstreamPath[3])
     ) {
         return NextResponse.json({ error: "Nicht unterstützter Stream-Pfad." }, { status: 404 });
@@ -34,7 +46,10 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
     const streamId = upstreamPath[upstreamPath.length - 1] || "unknown";
     console.info("[vxparser] Stream proxy request", { streamId });
     try {
-        const upstream = await fetch(vxParserUrl(safePath), {
+        // Keep VXParser's redirect intact. HLS playlists commonly contain relative
+        // segment URLs; following the redirect here would serve the remote playlist
+        // under our proxy URL and make those relative segments point back to VXParser.
+        const upstream = await fetch("http://127.0.0.1:8080/" + safePath, {
             cache: "no-store",
             redirect: "manual",
             signal: AbortSignal.timeout(60000),
@@ -43,28 +58,44 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
         if (upstream.status >= 300 && upstream.status < 400) {
             const location = upstream.headers.get("location");
             if (!location) {
-                return NextResponse.json({ error: "VXParser hat eine unvollständige Stream-Weiterleitung geliefert." }, { status: 502 });
+                return NextResponse.json(
+                    { error: "VXParser hat eine unvollständige Stream-Weiterleitung geliefert." },
+                    { status: 502 }
+                );
             }
             const target = new URL(location, "http://127.0.0.1:8080");
             if (!["http:", "https:"].includes(target.protocol) || isPrivateHost(target.hostname)) {
-                return NextResponse.json({ error: "VXParser hat ein ungültiges Stream-Ziel geliefert." }, { status: 502 });
+                return NextResponse.json(
+                    { error: "VXParser hat ein ungültiges Stream-Ziel geliefert." },
+                    { status: 502 }
+                );
             }
-            console.info("[vxparser] Stream proxy redirect", { streamId, status: upstream.status, targetHost: target.hostname });
+            console.info("[vxparser] Stream proxy redirect", {
+                streamId,
+                status: upstream.status,
+                targetHost: target.hostname,
+            });
             return NextResponse.redirect(target, 302);
         }
 
         console.info("[vxparser] Stream proxy response", { streamId, status: upstream.status });
         if (!upstream.ok || !upstream.body) {
-            return NextResponse.json({ error: "VXParser konnte den Stream nicht öffnen." }, { status: upstream.status || 502 });
+            return NextResponse.json(
+                { error: "VXParser konnte den Stream nicht öffnen." },
+                { status: upstream.status || 502 }
+            );
         }
-        const responseHeaders = new Headers();
+        const headers = new Headers();
         const contentType = upstream.headers.get("content-type");
-        if (contentType) responseHeaders.set("Content-Type", contentType);
-        responseHeaders.set("Cache-Control", "no-store");
-        responseHeaders.set("X-Content-Type-Options", "nosniff");
-        return new Response(upstream.body, { status: 200, headers: responseHeaders });
+        if (contentType) headers.set("Content-Type", contentType);
+        headers.set("Cache-Control", "no-store");
+        headers.set("X-Content-Type-Options", "nosniff");
+        return new Response(upstream.body, { status: 200, headers });
     } catch (error) {
-        console.error("[vxparser] Stream proxy failed", { streamId, error: error instanceof Error ? error.message : "unknown" });
+        console.error("[vxparser] Stream proxy failed", {
+            streamId,
+            error: error instanceof Error ? error.message : "unknown",
+        });
         return NextResponse.json({ error: "VXParser ist derzeit nicht erreichbar." }, { status: 502 });
     }
 }
