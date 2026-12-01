@@ -140,7 +140,9 @@ export default function IPTVPage() {
                         setEpgCacheSaved(true);
                     }
                 })
-                .catch(() => { /* EPG can be loaded again if IndexedDB is unavailable. */ });
+                .catch(() => {
+                    /* EPG can be loaded again if IndexedDB is unavailable. */
+                });
         } catch {
             setFavorites([]);
         } finally {
@@ -393,11 +395,11 @@ export default function IPTVPage() {
                 cacheSaved = false;
             }
             setEpgCacheSaved(cacheSaved);
-            setEpgMessage(`${parsed.length.toLocaleString("de-CH")} Sendungen geladen · ${channelIds.size} Sender automatisch zugeordnet · ${cacheSaved ? "im Browsercache gespeichert" : "Cache konnte nicht gespeichert werden"}. Quelle: epg.today (Mitteleuropa).`);
-        } catch (cause) {
             setEpgMessage(
-                cause instanceof Error ? cause.message : "Online-EPG konnte nicht geladen werden."
+                `${parsed.length.toLocaleString("de-CH")} Sendungen geladen · ${channelIds.size} Sender automatisch zugeordnet · ${cacheSaved ? "im Browsercache gespeichert" : "Cache konnte nicht gespeichert werden"}. Quelle: epg.today (Mitteleuropa).`
             );
+        } catch (cause) {
+            setEpgMessage(cause instanceof Error ? cause.message : "Online-EPG konnte nicht geladen werden.");
         } finally {
             setEpgLoading(false);
         }
@@ -652,7 +654,11 @@ export default function IPTVPage() {
                                 className="shrink-0">
                                 <CalendarDays className="size-4" /> {epgLoading ? "Lädt…" : "EPG laden"}
                             </Button>
-                            <Button onClick={loadOnlineEpg} disabled={epgLoading || !channels.length} variant="secondary" className="shrink-0">
+                            <Button
+                                onClick={loadOnlineEpg}
+                                disabled={epgLoading || !channels.length}
+                                variant="secondary"
+                                className="shrink-0">
                                 <CalendarDays className="size-4" /> {epgLoading ? "Lädt…" : "Online-EPG suchen"}
                             </Button>
                         </div>
