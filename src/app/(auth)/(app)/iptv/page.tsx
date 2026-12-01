@@ -19,6 +19,8 @@ type IPTVConfig = { playlistUrl?: string; epgUrl?: string };
 
 async function fetchIPTVText(url: string): Promise<string> {
     const isInternalVxParser = url === "/api/iptv/vxparser/playlist";
+    // VXParser needs several minutes to rebuild its SQLite catalog after a Render restart.
+    // Keep retrying the internal playlist endpoint for up to ~6 minutes.
     const attempts = isInternalVxParser ? 12 : 1;
     let lastError: Error | null = null;
 
@@ -35,7 +37,7 @@ async function fetchIPTVText(url: string): Promise<string> {
         } catch (cause) {
             if (!isInternalVxParser || attempt === attempts - 1) throw cause;
             lastError = cause instanceof Error ? cause : new Error("VXParser ist noch nicht erreichbar.");
-            await new Promise((resolve) => setTimeout(resolve, 5000));
+            await new Promise((resolve) => setTimeout(resolve, 10000));
             continue;
         }
 
@@ -57,7 +59,11 @@ async function fetchIPTVText(url: string): Promise<string> {
                 throw error;
             }
             lastError = error;
-            await new Promise((resolve) => setTimeout(resolve, 5000));
+            const retryAfterSeconds = Number(response.headers.get("Retry-After"));
+            const retryDelayMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+                ? Math.min(retryAfterSeconds, 30) * 1000
+                : 15000;
+            await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
             continue;
         }
 
