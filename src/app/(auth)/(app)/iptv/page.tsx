@@ -379,7 +379,12 @@ export default function IPTVPage() {
                                 : "Der Stream konnte nicht decodiert werden."
                         );
                     });
-                    instance.loadSource(selected.url);
+                    // Attach the media element before loading the manifest. This avoids
+                    // a race on mobile browsers/WebViews where the manifest can load
+                    // before the media pipeline is ready to request its segments.
+                    instance.on(Hls.Events.MEDIA_ATTACHED, () => {
+                        if (!cancelled) instance.loadSource(selected.url);
+                    });
                     instance.attachMedia(video);
                     return;
                 }
