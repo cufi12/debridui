@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { createVxParserLivePlaylist } from "@/lib/iptv/vxparser-playlist";
 import { createVxParserToken } from "@/lib/iptv/vxparser-token";
@@ -25,10 +25,24 @@ export async function GET(request: NextRequest) {
             },
         });
     } catch (error) {
+        const reason = error instanceof Error ? error.message : "Unbekannter VXParser-Fehler";
+        const catalogNotReady = /keine Live-Sender|konnte die Live-Sender nicht abrufen/i.test(reason);
+
+        if (catalogNotReady) {
+            // The initial catalog/SQLite refresh can briefly return an empty catalog.
+            console.warn("[vxparser] Live catalog is not ready yet; client should retry");
+            return NextResponse.json(
+                {
+                    error: "VXParser baut den Senderkatalog gerade auf. Die erste Initialisierung kann einige Minuten dauern; die Seite versucht automatisch erneut.",
+                },
+                { status: 503, headers: { "Retry-After": "30", "Cache-Control": "no-store" } }
+            );
+        }
+
         console.error("[vxparser] Live playlist generation failed", error);
         return NextResponse.json(
-            { error: "VXParser ist nicht verfügbar oder hat keine Live-Sender geliefert." },
-            { status: 503 }
+            { error: "VXParser ist derzeit nicht verfügbar." },
+            { status: 503, headers: { "Cache-Control": "no-store" } }
         );
     }
 }
