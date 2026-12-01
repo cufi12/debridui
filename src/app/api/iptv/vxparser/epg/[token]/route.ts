@@ -1,14 +1,11 @@
 import { NextResponse } from "next/server";
 import { verifyVxParserToken } from "@/lib/iptv/vxparser-token";
+import { vxParserUrl } from "@/lib/iptv/vxparser-local";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/**
- * Serve VXParser's generated XMLTV guide through a signed, read-only URL.
- * The credentials below are the local bridge's fixed internal account only;
- * no upstream Vavoo credentials are exposed to the client.
- */
+/** Serve VXParser's generated XMLTV guide through a signed, read-only URL. */
 export async function GET(_request: Request, context: { params: Promise<{ token: string }> }) {
     const { token } = await context.params;
     if (!verifyVxParserToken(token)) {
@@ -16,7 +13,7 @@ export async function GET(_request: Request, context: { params: Promise<{ token:
     }
 
     try {
-        const upstream = await fetch("http://127.0.0.1:8080/xmltv.php?username=debridui&password=pass", {
+        const upstream = await fetch(vxParserUrl("xmltv.php"), {
             cache: "no-store",
             signal: AbortSignal.timeout(30000),
         });
