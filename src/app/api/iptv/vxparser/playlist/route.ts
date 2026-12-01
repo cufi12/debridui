@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
                 {
                     error: "VXParser baut den Senderkatalog gerade auf. Die erste Initialisierung kann einige Minuten dauern; die Seite versucht automatisch erneut.",
                 },
-                { status: 503, headers: { "Retry-After": "30", "Cache-Control": "no-store" } },
+                { status: 503, headers: { "Retry-After": "30", "Cache-Control": "no-store" } }
             );
         }
 
