@@ -1,18 +1,21 @@
-# DebridUI + VxParser isolated integration-test image.
+# DebridUI + VxParser 1.5.0 isolated integration-test image.
 FROM oven/bun:1 AS base
 WORKDIR /app
 
-# Install a fixed, reviewable upstream source commit and sanitize it in the same image layer.
+# Pin the published 1.5.0 source distribution by its PyPI SHA-256 digest.
+# Fail closed if the downloaded artifact differs, then sanitize embedded
+# upstream credentials before any VXParser module can initialize its database.
 COPY scripts/vxparser_sanitize.py /tmp/vxparser_sanitize.py
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
+    && python3 -c 'import hashlib, urllib.request; url="https://files.pythonhosted.org/packages/source/v/vxparser/vxparser-1.5.0.tar.gz"; data=urllib.request.urlopen(url, timeout=30).read(); expected="9bc6cf79f93ae002f4daabb8a6a419023037fcfd5ccc19ab3d4c264915daf9ee"; actual=hashlib.sha256(data).hexdigest(); assert actual == expected, f"VXParser 1.5.0 source SHA-256 mismatch: {actual}"; open("/tmp/vxparser-1.5.0.tar.gz","wb").write(data)' \
     && python3 -m venv /opt/vxparser-venv \
     && /opt/vxparser-venv/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/vxparser-venv/bin/pip install --no-cache-dir https://github.com/Mastaaa1987/vxparser/archive/b4c63e3a07c6fe7b0b3cb29bfca4a0e6d584bf5c.zip \
-    && /opt/vxparser-venv/bin/python -c 'from pathlib import Path; import importlib.util, sys; spec=importlib.util.find_spec("vxparser"); assert spec and spec.submodule_search_locations, "VXParser package could not be located"; root=Path(next(iter(spec.submodule_search_locations))).resolve(); sys.path.insert(0, "/tmp"); from vxparser_sanitize import sanitize_embedded_credentials; sanitize_embedded_credentials(root/"utils"/"common.py"); api=(root/"api.py").read_text(encoding="utf-8"); services=(root/"services.py").read_text(encoding="utf-8"); import importlib.metadata as metadata; assert metadata.version("vxparser") == "1.4.9", "Pinned VXParser source version is not 1.4.9"; assert "import utils.xstream as xstream" in api, "Pinned VXParser API import-cycle patch point is missing"; assert all(key in services for key in ("db_start", "m3u8_start", "db_p", "m3u8_p")), "Pinned VXParser refresh API is incompatible"; print("Pinned VXParser 1.4.9 source compatibility and credential sanitization checks passed")' \
-    && rm /tmp/vxparser_sanitize.py \
+    && /opt/vxparser-venv/bin/pip install --no-cache-dir /tmp/vxparser-1.5.0.tar.gz \
+    && /opt/vxparser-venv/bin/python -c 'from pathlib import Path; import importlib.util, sys, importlib.metadata as metadata; spec=importlib.util.find_spec("vxparser"); assert spec and spec.submodule_search_locations, "VXParser package could not be located"; root=Path(next(iter(spec.submodule_search_locations))).resolve(); sys.path.insert(0, "/tmp"); from vxparser_sanitize import sanitize_embedded_credentials; sanitize_embedded_credentials(root/"utils"/"common.py"); api=(root/"api.py").read_text(encoding="utf-8"); services=(root/"services.py").read_text(encoding="utf-8"); assert metadata.version("vxparser") == "1.5.0", "Pinned VXParser source version is not 1.5.0"; assert "import utils.xstream as xstream" in api, "VXParser 1.5.0 API import-cycle patch point is missing"; assert all(key in services for key in ("db_start", "m3u8_start", "db_p", "m3u8_p")), "VXParser 1.5.0 refresh API is incompatible"; print("Pinned VXParser 1.5.0 artifact, credential sanitization, and API compatibility checks passed")' \
+    && rm /tmp/vxparser_sanitize.py /tmp/vxparser-1.5.0.tar.gz \
     && chmod -R a+rwX /opt/vxparser-venv/lib/python3.*/site-packages/vxparser
 
 FROM base AS deps
@@ -35,8 +38,8 @@ RUN bun run build
 
 FROM base AS runner
 WORKDIR /app
-LABEL org.opencontainers.image.title="DebridUI + VxParser (test)" \
-      org.opencontainers.image.description="DebridUI with a local VxParser FastAPI sidecar for integration testing." \
+LABEL org.opencontainers.image.title="DebridUI + VxParser 1.5.0 (isolated test)" \
+      org.opencontainers.image.description="DebridUI with a locally pinned VxParser 1.5.0 FastAPI sidecar for integration testing." \
       org.opencontainers.image.source="https://github.com/cufi12/debridui"
 
 ENV NODE_ENV=production PORT=3000 HOSTNAME="0.0.0.0" \
