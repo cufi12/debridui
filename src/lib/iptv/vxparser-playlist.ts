@@ -54,7 +54,7 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
         }),
     ]);
 
-    if (!healthResponse.ok || !categoriesResponse.ok || !streamsResponse.ok) {
+    if (!categoriesResponse.ok || !streamsResponse.ok) {
         throw new Error("VXParser konnte die Live-Sender nicht abrufen.");
     }
 
