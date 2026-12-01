@@ -14,6 +14,7 @@ android {
     defaultConfig {
         def debridUiBaseUrl = (project.findProperty('debriduiBaseUrl') ?: 'https://debridui.onrender.com').toString()
         buildConfigField 'String', 'BASE_URL', '"' + debridUiBaseUrl + '"'
+        if (project.hasProperty('debriduiTestApk')) applicationIdSuffix '.test'
         applicationId 'com.debridui.mobile'
         minSdk 23
         targetSdk 35
