@@ -53,9 +53,10 @@ async function fetchIPTVText(url: string): Promise<string> {
             }
             lastError = error;
             const retryAfterSeconds = Number(response.headers.get("Retry-After"));
-            const retryDelayMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
-                ? Math.min(retryAfterSeconds, 30) * 1000
-                : 15000;
+            const retryDelayMs =
+                Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+                    ? Math.min(retryAfterSeconds, 30) * 1000
+                    : 15000;
             await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
             continue;
         }
@@ -353,18 +354,37 @@ export default function IPTVPage() {
             }
             const source = await response.text();
             const document = new DOMParser().parseFromString(source, "application/xml");
-            if (document.querySelector("parsererror")) throw new Error("Die Online-EPG-Datei ist ungültig.");
-            const normalizeName = (value: string) => value.toLocaleLowerCase("de").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "");
+            if (document.querySelector("parsererror")) {
+                throw new Error("Die Online-EPG-Datei ist ungültig.");
+            }
+            const normalizeName = (value: string) =>
+                value
+                    .toLocaleLowerCase("de")
+                    .normalize("NFD")
+                    .replace(/[\u0300-\u036f]/g, "")
+                    .replace(/[^a-z0-9]+/g, "");
             const channelIds = new Map<string, string>();
             for (const guideChannel of Array.from(document.querySelectorAll("channel"))) {
                 const guideId = guideChannel.getAttribute("id");
                 if (!guideId) continue;
-                const guideNames = Array.from(guideChannel.querySelectorAll("display-name")).map((node) => normalizeName(node.textContent || "")).filter(Boolean);
-                const match = channels.find((channel) => [channel.name, channel.tvgId || ""].map(normalizeName).filter(Boolean).some((name) => guideNames.includes(name)));
+                const guideNames = Array.from(guideChannel.querySelectorAll("display-name"))
+                    .map((node) => normalizeName(node.textContent || ""))
+                    .filter(Boolean);
+                const match = channels.find((channel) =>
+                    [channel.name, channel.tvgId || ""]
+                        .map(normalizeName)
+                        .filter(Boolean)
+                        .some((name) => guideNames.includes(name))
+                );
                 if (match) channelIds.set(guideId, match.tvgId || match.id);
             }
-            const parsed = parseXMLTV(source).map((program) => ({ ...program, channelId: channelIds.get(program.channelId) || program.channelId }));
-            if (!parsed.length) throw new Error("Die Online-EPG-Datei enthält keine Programmdaten.");
+            const parsed = parseXMLTV(source).map((program) => ({
+                ...program,
+                channelId: channelIds.get(program.channelId) || program.channelId,
+            }));
+            if (!parsed.length) {
+                throw new Error("Die Online-EPG-Datei enthält keine Programmdaten.");
+            }
             setPrograms(parsed);
             let cacheSaved = true;
             try {
@@ -375,7 +395,9 @@ export default function IPTVPage() {
             setEpgCacheSaved(cacheSaved);
             setEpgMessage(`${parsed.length.toLocaleString("de-CH")} Sendungen geladen · ${channelIds.size} Sender automatisch zugeordnet · ${cacheSaved ? "im Browsercache gespeichert" : "Cache konnte nicht gespeichert werden"}. Quelle: epg.today (Mitteleuropa).`);
         } catch (cause) {
-            setEpgMessage(cause instanceof Error ? cause.message : "Online-EPG konnte nicht geladen werden.");
+            setEpgMessage(
+                cause instanceof Error ? cause.message : "Online-EPG konnte nicht geladen werden."
+            );
         } finally {
             setEpgLoading(false);
         }
