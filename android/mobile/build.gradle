@@ -7,7 +7,13 @@ android {
     namespace 'com.debridui.mobile'
     compileSdk 35
 
+    buildFeatures {
+        buildConfig true
+    }
+
     defaultConfig {
+        def debridUiBaseUrl = (project.findProperty('debriduiBaseUrl') ?: 'https://debridui.onrender.com').toString()
+        buildConfigField 'String', 'BASE_URL', '"' + debridUiBaseUrl + '"'
         applicationId 'com.debridui.mobile'
         minSdk 23
         targetSdk 35
