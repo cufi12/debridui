@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { createVxParserLivePlaylist } from "@/lib/iptv/vxparser-playlist";
 import { createVxParserToken } from "@/lib/iptv/vxparser-token";
@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
             console.warn("[vxparser] Live catalog is not ready yet; client should retry");
             return NextResponse.json(
                 { error: "VXParser baut den Senderkatalog gerade auf. Die erste Initialisierung kann einige Minuten dauern; die Seite versucht automatisch erneut." },
-                { status: 503, headers: { "Retry-After": "30", "Cache-Control": "no-store" } }
+                { status: 503, headers: { "Retry-After": "30", "Cache-Control": "no-store" } },
             );
         }
 
