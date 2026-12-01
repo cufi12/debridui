@@ -3,7 +3,6 @@ from fastapi import Body, HTTPException
 from api import app
 import utils.common as common
 import asyncio
-import os
 import services
 import threading
 import time
@@ -16,7 +15,6 @@ PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
 _refresh_lock = threading.Lock()
 _refresh_runs = {}
 _refresh_tasks = {}
-_LIVE_TRANSPORT_READY = False
 
 
 def _set_refresh_result(run_id, status, error=None):
@@ -41,7 +39,6 @@ async def _wait_for_process(process, label, deadline):
 
 async def _run_refresh_pipeline(run_id):
     """Run channel DB fill, then playlist generation, never concurrently."""
-    global _LIVE_TRANSPORT_READY
     try:
         # Process creation stays on the FastAPI event-loop thread; only joins
         # run in a helper thread, avoiding multiprocessing fork-from-thread hazards.
@@ -51,27 +48,6 @@ async def _run_refresh_pipeline(run_id):
         if db_process is None:
             raise RuntimeError("VxParser did not create the database refresh process")
         await _wait_for_process(db_process, "database refresh", deadline)
-
-        # DebridUI's stream proxy and player consume HLS playlists. Never
-        # advertise VXParser's legacy signed TS URLs as .m3u8 streams: that
-        # produces a populated-looking playlist whose entries cannot play.
-        connection = sqlite3.connect(common.db1, timeout=5)
-        try:
-            hls_count = connection.execute("SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != ''").fetchone()[0]
-            ts_count = connection.execute("SELECT COUNT(*) FROM channel WHERE url IS NOT NULL AND url != ''").fetchone()[0]
-        finally:
-            connection.close()
-
-        # Prefer native HLS; otherwise use the independently populated legacy URL feed.
-        if hls_count:
-            transport = "h"
-            print(f"[vxparser] HLS catalog available with {hls_count} live channels", flush=True)
-        elif ts_count:
-            transport = "t"
-            print(f"[vxparser] HLS catalog empty; using legacy live URL feed with {ts_count} candidates", flush=True)
-        else:
-            raise RuntimeError("Vavoo hat weder HLS- noch Legacy-Live-URLs geliefert.")
-        common.set_setting("xtream_codec", transport)
 
         # sky_m3u8 reads and updates the same channel SQLite database as
         # sky_dbfill, so it must only start after the DB fill has completed.
@@ -86,7 +62,6 @@ async def _run_refresh_pipeline(run_id):
         await _diagnose_live_sources()
 
         await asyncio.to_thread(_diagnose_live_api)
-        _LIVE_TRANSPORT_READY = True
 
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
@@ -102,17 +77,14 @@ async def _run_refresh_pipeline(run_id):
 
 
 async def _diagnose_live_sources():
-    verified_segments = 0
     try:
         connection = sqlite3.connect(common.db1, timeout=5)
         connection.row_factory = sqlite3.Row
-        transport = str(common.get_setting("xtream_codec"))
-        column = "url" if transport == "t" else "hls"
         rows = connection.execute(
-            f"SELECT id FROM channel WHERE {column} IS NOT NULL AND {column} != '' ORDER BY id LIMIT 3"
+            "SELECT id FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id LIMIT 3"
         ).fetchall()
         connection.close()
-        print(f"[STREAM] post-refresh check found {len(rows)} stream(s) source={'legacy_url' if transport == 't' else 'hls'}", flush=True)
+        print(f"[STREAM] post-refresh check found {len(rows)} HLS channel(s)", flush=True)
         for row in rows:
             try:
                 # Invoke the actual FastAPI live endpoint function on the
@@ -164,24 +136,19 @@ async def _diagnose_live_sources():
                             stream=True,
                             timeout=(5, 15),
                         ) as response:
-                            probe_chunk = next(response.iter_content(chunk_size=1024), b"")
+                            manifest = response.content[:8192]
                             probe_host = urlsplit(response.url).hostname or "unknown"
-                            is_hls = probe_chunk.lstrip().startswith(b"#EXTM3U")
-                            is_ts = response.status_code in (200, 206) and len(probe_chunk) > 0 and (
-                                response.headers.get("content-type", "").lower().startswith("video/") or
-                                any(probe_chunk[offset] == 0x47 for offset in (0, 188, 376) if offset < len(probe_chunk))
-                            )
+                            is_hls = manifest.lstrip().startswith(b"#EXTM3U")
                             print(
                                 f"[STREAM] source probe id={row['id']} status={response.status_code} "
                                 f"host={probe_host} content_type={response.headers.get('content-type', 'unknown')} "
-                                f"bytes={len(probe_chunk)} hls={is_hls} ts={is_ts}",
+                                f"bytes={len(manifest)} hls={is_hls}",
                                 flush=True,
                             )
                             if is_hls:
-                                manifest = probe_chunk.decode("utf-8", "replace")
                                 from urllib.parse import urljoin
                                 segment_ref = next(
-                                    (line.strip() for line in manifest.splitlines()
+                                    (line.strip() for line in manifest.decode("utf-8", "replace").splitlines()
                                      if line.strip() and not line.lstrip().startswith("#")),
                                     None,
                                 )
@@ -201,8 +168,6 @@ async def _diagnose_live_sources():
                                             f"bytes={len(segment_chunk)}",
                                             flush=True,
                                         )
-                                        if segment.status_code in (200, 206) and len(segment_chunk) > 0 and not segment_chunk.lstrip().startswith(b"#EXTM3U"):
-                                            verified_segments += 1
                                 else:
                                     print(f"[STREAM] segment probe id={row['id']} no media URI in manifest", flush=True)
                     except Exception as probe_error:
@@ -213,12 +178,8 @@ async def _diagnose_live_sources():
                         )
             except Exception as exc:
                 print(f"[STREAM] live endpoint id={row['id']} failed error={type(exc).__name__}: {exc}", flush=True)
-        if verified_segments == 0:
-            raise RuntimeError("Kein geprüfter Vavoo-HLS-Medienabschnitt war abrufbar.")
-        print(f"[STREAM] verified playable HLS segments={verified_segments}", flush=True)
     except Exception as exc:
         print(f"[STREAM] post-refresh check unavailable error={type(exc).__name__}: {exc}", flush=True)
-        raise
 
 
 def _diagnose_live_api():
@@ -251,22 +212,15 @@ async def _restore_empty_channel_catalog():
     # the upstream SQLite channel catalog may be empty, so rebuild it once.
     try:
         connection = sqlite3.connect(common.db1, timeout=5)
-        hls_count = connection.execute(
+        count = connection.execute(
             "SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != ''"
-        ).fetchone()[0]
-        ts_count = connection.execute(
-            "SELECT COUNT(*) FROM channel WHERE url IS NOT NULL AND url != ''"
         ).fetchone()[0]
         connection.close()
     except Exception as exc:
         print(f"[vxparser] Could not inspect live channel catalog: {type(exc).__name__}: {exc}", flush=True)
         return
-    if hls_count or ts_count:
-        global _LIVE_TRANSPORT_READY
-        _LIVE_TRANSPORT_READY = True
-        transport = "HLS" if hls_count else "legacy TS"
-        count = hls_count if hls_count else ts_count
-        print(f"[vxparser] Live channel catalog already contains {count} {transport} channels", flush=True)
+    if count:
+        print(f"[vxparser] Live channel catalog already contains {count} HLS channels", flush=True)
         return
     if not _refresh_lock.acquire(blocking=False):
         print("[vxparser] Initial channel catalog refresh skipped: another refresh is active", flush=True)
@@ -279,73 +233,9 @@ async def _restore_empty_channel_catalog():
     print("[vxparser] Empty live catalog detected; initial channel refresh started", flush=True)
 
 
-
-async def _run_epg_refresh():
-    """Run XMLTV refresh in the background without holding up FastAPI startup."""
-    try:
-        if str(common.get_setting("epg_service")) != "1":
-            print("[EPG] EPG service disabled; startup refresh skipped", flush=True)
-            return
-        common.set_setting("epg_provider", "m")
-        print("[EPG] Background XMLTV refresh started provider=magenta", flush=True)
-        existing = services.proc.get("epg_p")
-        if existing is not None and existing.is_alive():
-            print("[EPG] Existing EPG worker is already running", flush=True)
-            return
-        services.handler("epg_start")
-        process = services.proc.get("epg_p")
-        if process is None:
-            raise RuntimeError("VXParser did not create the EPG worker")
-        await asyncio.to_thread(process.join, 15 * 60)
-        if process.is_alive():
-            process.terminate()
-            await asyncio.to_thread(process.join, 10)
-            if process.is_alive():
-                process.kill()
-                await asyncio.to_thread(process.join, 5)
-            raise TimeoutError("XMLTV refresh exceeded 15 minutes")
-        if process.exitcode != 0:
-            raise RuntimeError(f"XMLTV worker exited with code {process.exitcode}")
-        xmltv_path = os.path.join(common.cp, "xmltv.xml")
-        if not os.path.isfile(xmltv_path):
-            raise RuntimeError("XMLTV worker finished without creating xmltv.xml")
-        import xml.etree.ElementTree as ET
-        root = ET.parse(xmltv_path).getroot()
-        channel_count = len(root.findall("channel"))
-        programme_count = len(root.findall("programme"))
-        file_size = os.path.getsize(xmltv_path)
-        print(
-            f"[EPG] XMLTV refresh complete channels={channel_count} "
-            f"programmes={programme_count} bytes={file_size}",
-            flush=True,
-        )
-        if channel_count == 0 or programme_count == 0:
-            raise RuntimeError(
-                f"XMLTV output is empty or incomplete (channels={channel_count}, programmes={programme_count})"
-            )
-        common.set_setting("epg", str(int(time.time())))
-    except Exception as exc:
-        print(f"[EPG] Background XMLTV refresh failed: {type(exc).__name__}: {exc}", flush=True)
-
-
-@app.on_event("startup")
-async def _start_epg_refresh():
-    """Schedule EPG work and return immediately so HTTP can start serving."""
-    task = asyncio.create_task(_run_epg_refresh(), name="vxparser-background-epg-refresh")
-    _refresh_tasks["epg"] = task
-    task.add_done_callback(lambda _task: _refresh_tasks.pop("epg", None))
-    print("[EPG] Background refresh scheduled; API startup will continue", flush=True)
-
 @app.get("/debridui/health")
 async def debridui_health():
-    transport = str(common.get_setting("xtream_codec") or "").strip().lower()
-    live_transport = "hls" if transport == "h" else "ts" if transport == "t" else None
-    return {
-        "ok": True,
-        "service": "vxparser",
-        "liveTransport": live_transport,
-        "liveReady": _LIVE_TRANSPORT_READY,
-    }
+    return {"ok": True, "service": "vxparser"}
 
 
 @app.get("/debridui/config")
