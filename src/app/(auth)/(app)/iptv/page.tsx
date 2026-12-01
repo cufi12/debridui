@@ -669,7 +669,8 @@ export default function IPTVPage() {
                         )}
                         {programs.length > 0 && (
                             <p className="text-xs text-muted-foreground">
-                                EPG {epgCacheSaved ? "im Browsercache" : "nur geladen"} · {programs.length.toLocaleString("de-CH")} Sendungen · Cache: 6 Stunden
+                                EPG {epgCacheSaved ? "im Browsercache" : "nur geladen"}{" "}
+                                {programs.length.toLocaleString("de-CH")} Sendungen · Cache: 6 Stunden
                             </p>
                         )}
                     </section>
