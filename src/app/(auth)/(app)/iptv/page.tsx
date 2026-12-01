@@ -325,6 +325,38 @@ export default function IPTVPage() {
         }
     }
 
+    async function loadOnlineEpg() {
+        setEpgLoading(true);
+        setEpgMessage("Online-EPG für Mitteleuropa wird geladen…");
+        try {
+            const response = await fetch("/api/iptv/epg/online?region=central-europe", { cache: "no-store" });
+            if (!response.ok) {
+                const data = (await response.json().catch(() => ({}))) as { error?: string };
+                throw new Error(data.error || "Online-EPG konnte nicht geladen werden.");
+            }
+            const source = await response.text();
+            const document = new DOMParser().parseFromString(source, "application/xml");
+            if (document.querySelector("parsererror")) throw new Error("Die Online-EPG-Datei ist ungültig.");
+            const normalizeName = (value: string) => value.toLocaleLowerCase("de").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "");
+            const channelIds = new Map<string, string>();
+            for (const guideChannel of Array.from(document.querySelectorAll("channel"))) {
+                const guideId = guideChannel.getAttribute("id");
+                if (!guideId) continue;
+                const guideNames = Array.from(guideChannel.querySelectorAll("display-name")).map((node) => normalizeName(node.textContent || "")).filter(Boolean);
+                const match = channels.find((channel) => [channel.name, channel.tvgId || ""].map(normalizeName).filter(Boolean).some((name) => guideNames.includes(name)));
+                if (match) channelIds.set(guideId, match.tvgId || match.id);
+            }
+            const parsed = parseXMLTV(source).map((program) => ({ ...program, channelId: channelIds.get(program.channelId) || program.channelId }));
+            if (!parsed.length) throw new Error("Die Online-EPG-Datei enthält keine Programmdaten.");
+            setPrograms(parsed);
+            localStorage.setItem(EPG_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), programs: parsed }));
+            setEpgMessage(parsed.length.toLocaleString("de-CH") + " Sendungen geladen · " + channelIds.size + " Sender automatisch zugeordnet. Quelle: epg.today (Mitteleuropa).");
+        } catch (cause) {
+            setEpgMessage(cause instanceof Error ? cause.message : "Online-EPG konnte nicht geladen werden.");
+        } finally {
+            setEpgLoading(false);
+        }
+    }
     function openInVlc(channel: IPTVChannel) {
         const target = new URL(channel.url);
         const intent = `intent://${target.host}${target.pathname}${target.search}#Intent;scheme=${target.protocol.slice(0, -1)};package=org.videolan.vlc;type=video/*;S.browser_fallback_url=${encodeURIComponent(target.toString())};end`;
@@ -680,6 +712,9 @@ export default function IPTVPage() {
                                 variant="outline"
                                 className="shrink-0">
                                 <CalendarDays className="size-4" /> {epgLoading ? "Lädt…" : "EPG laden"}
+                            </Button>
+                            <Button onClick={loadOnlineEpg} disabled={epgLoading} variant="secondary" className="shrink-0">
+                                <CalendarDays className="size-4" /> {epgLoading ? "Lädt…" : "Online-EPG suchen"}
                             </Button>
                         </div>
                         {epgMessage && (
