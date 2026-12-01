@@ -11,6 +11,8 @@ type LiveStream = {
     category_id?: string | number;
 };
 
+import { VXPARSER_INTERNAL_PASSWORD, VXPARSER_INTERNAL_USERNAME, vxParserUrl } from "@/lib/iptv/vxparser-local";
+
 function m3uAttribute(value: unknown): string {
     return String(value ?? "")
         .replace(/["\r\n]/g, " ")
@@ -18,18 +20,17 @@ function m3uAttribute(value: unknown): string {
 }
 
 /**
- * Build a compact live-TV-only playlist from VXParser's Xtream API.
+ * Build a compact live-TV-only playlist from the local VXParser Xtream API.
  * The upstream get.php endpoint also includes thousands of VOD entries,
  * which made the full M3U exceed DebridUI's request timeout.
  */
 export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: string): Promise<string> {
-    const apiBase = "http://127.0.0.1:8080/player_api.php?username=debridui&password=pass&action=";
     const [categoriesResponse, streamsResponse] = await Promise.all([
-        fetch(apiBase + "get_live_categories", {
+        fetch(vxParserUrl("player_api.php?action=get_live_categories"), {
             cache: "no-store",
             signal: AbortSignal.timeout(15000),
         }),
-        fetch(apiBase + "get_live_streams", {
+        fetch(vxParserUrl("player_api.php?action=get_live_streams"), {
             cache: "no-store",
             signal: AbortSignal.timeout(15000),
         }),
@@ -74,7 +75,7 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
                 '",' +
                 name
         );
-        lines.push(proxyPrefix + "live/debridui/pass/" + streamId + ".m3u8");
+        lines.push(proxyPrefix + "live/" + VXPARSER_INTERNAL_USERNAME + "/" + VXPARSER_INTERNAL_PASSWORD + "/" + streamId + ".m3u8");
     }
 
     if (lines.length === 1) {
