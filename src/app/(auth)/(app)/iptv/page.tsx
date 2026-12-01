@@ -25,7 +25,7 @@ async function fetchIPTVText(url: string): Promise<string> {
     for (let attempt = 0; attempt < attempts; attempt++) {
         let response: Response;
         try {
-            const requestUrl = url.startsWith("/") ? url : "/api/iptv/proxy?url=" + encodeURIComponent(url);
+            const requestUrl = url.startsWith("/") ? url : `/api/iptv/proxy?url=${encodeURIComponent(url)}`;
             response = await fetch(requestUrl, { method: "GET", cache: "no-store" });
         } catch (cause) {
             if (!isInternalVxParser || attempt === attempts - 1) throw cause;
@@ -35,7 +35,7 @@ async function fetchIPTVText(url: string): Promise<string> {
         }
 
         if (!response.ok) {
-            let message = "IPTV-Abruf fehlgeschlagen (HTTP " + response.status + ").";
+            let message = `IPTV-Abruf fehlgeschlagen (HTTP ${response.status}).`;
             try {
                 const data = (await response.json()) as { error?: string };
                 if (data.error) message = data.error;
@@ -123,10 +123,18 @@ export default function IPTVPage() {
             }
             setFavorites(JSON.parse(localStorage.getItem(FAVORITES_KEY) || "[]"));
             // EPG data can exceed localStorage quotas; persist the guide in IndexedDB.
-            try { localStorage.removeItem(EPG_CACHE_KEY); } catch { /* Ignore unavailable storage. */ }
+            try {
+                localStorage.removeItem(EPG_CACHE_KEY);
+            } catch {
+                /* Ignore unavailable storage. */
+            }
             void idbGet<{ savedAt?: number; programs?: XMLTVProgram[] }>(EPG_CACHE_KEY)
                 .then((cached) => {
-                    if (cached?.savedAt && Date.now() - cached.savedAt < EPG_CACHE_TTL && Array.isArray(cached.programs)) {
+                    if (
+                        cached?.savedAt &&
+                        Date.now() - cached.savedAt < EPG_CACHE_TTL &&
+                        Array.isArray(cached.programs)
+                    ) {
                         setPrograms(cached.programs);
                         setEpgCacheSaved(true);
                     }
@@ -318,9 +326,11 @@ export default function IPTVPage() {
             }
             setEpgCacheSaved(cacheSaved);
             saveConfig();
-            setEpgMessage(cacheSaved
-                ? `${parsed.length.toLocaleString("de-CH")} Sendungen geladen und im Browsercache gespeichert.`
-                : `${parsed.length.toLocaleString("de-CH")} Sendungen geladen, aber der Browsercache konnte nicht gespeichert werden.`);
+            setEpgMessage(
+                cacheSaved
+                    ? `${parsed.length.toLocaleString("de-CH")} Sendungen geladen und im Browsercache gespeichert.`
+                    : `${parsed.length.toLocaleString("de-CH")} Sendungen geladen, aber der Browsercache konnte nicht gespeichert werden.`
+            );
         } catch (cause) {
             setEpgMessage(
                 cause instanceof Error
@@ -331,7 +341,6 @@ export default function IPTVPage() {
             setEpgLoading(false);
         }
     }
-
 
     async function loadOnlineEpg() {
         setEpgLoading(true);
@@ -364,7 +373,7 @@ export default function IPTVPage() {
                 cacheSaved = false;
             }
             setEpgCacheSaved(cacheSaved);
-            setEpgMessage(parsed.length.toLocaleString("de-CH") + " Sendungen geladen · " + channelIds.size + " Sender automatisch zugeordnet · " + (cacheSaved ? "im Browsercache gespeichert" : "Cache konnte nicht gespeichert werden") + ". Quelle: epg.today (Mitteleuropa).");
+            setEpgMessage(`${parsed.length.toLocaleString("de-CH")} Sendungen geladen · ${channelIds.size} Sender automatisch zugeordnet · ${cacheSaved ? "im Browsercache gespeichert" : "Cache konnte nicht gespeichert werden"}. Quelle: epg.today (Mitteleuropa).`);
         } catch (cause) {
             setEpgMessage(cause instanceof Error ? cause.message : "Online-EPG konnte nicht geladen werden.");
         } finally {
