@@ -19,8 +19,8 @@
     },
     "scripts": {
         "dev": "next dev",
-        "build": "bash vxparser-deploy/render-build.sh && next build",
-        "start": "bash vxparser-deploy/render-start.sh",
+        "build": "next build",
+        "start": "HOSTNAME=0.0.0.0 PORT=${PORT:-10000} node .next/standalone/server.js",
         "postbuild": "cp -r .next/static .next/standalone/.next/static && cp -r public .next/standalone/public",
         "lint": "biome lint",
         "lint:fix": "biome lint --write",
