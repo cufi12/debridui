@@ -19,7 +19,7 @@ type IPTVConfig = { playlistUrl?: string; epgUrl?: string };
 
 async function fetchIPTVText(url: string): Promise<string> {
     const isInternalVxParser = url === "/api/iptv/vxparser/playlist";
-    const attempts = isInternalVxParser ? 6 : 1;
+    const attempts = isInternalVxParser ? 12 : 1;
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt < attempts; attempt++) {
@@ -30,7 +30,7 @@ async function fetchIPTVText(url: string): Promise<string> {
         } catch (cause) {
             if (!isInternalVxParser || attempt === attempts - 1) throw cause;
             lastError = cause instanceof Error ? cause : new Error("VXParser ist noch nicht erreichbar.");
-            await new Promise((resolve) => setTimeout(resolve, 5000));
+            await new Promise((resolve) => setTimeout(resolve, 10000));
             continue;
         }
 
@@ -46,14 +46,17 @@ async function fetchIPTVText(url: string): Promise<string> {
             const noLiveChannels = /keine Live-Sender|hat keine Live-Sender/i.test(message);
             if (
                 !isInternalVxParser ||
-                noLiveChannels ||
-                ![409, 502, 503].includes(response.status) ||
+                (!noLiveChannels && ![409, 502, 503].includes(response.status)) ||
                 attempt === attempts - 1
             ) {
                 throw error;
             }
             lastError = error;
-            await new Promise((resolve) => setTimeout(resolve, 5000));
+            const retryAfterSeconds = Number(response.headers.get("Retry-After"));
+            const retryDelayMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+                ? Math.min(retryAfterSeconds, 30) * 1000
+                : 15000;
+            await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
             continue;
         }
 
@@ -88,6 +91,7 @@ export default function IPTVPage() {
     const [epgLoading, setEpgLoading] = useState(false);
     const [error, setError] = useState("");
     const [epgMessage, setEpgMessage] = useState("");
+    const [epgCacheSaved, setEpgCacheSaved] = useState(false);
     const [configReady, setConfigReady] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
     const autoLoadUrlRef = useRef("");
@@ -118,9 +122,16 @@ export default function IPTVPage() {
                 setChannels(localCache.channels);
             }
             setFavorites(JSON.parse(localStorage.getItem(FAVORITES_KEY) || "[]"));
-            const cached = JSON.parse(localStorage.getItem(EPG_CACHE_KEY) || "null");
-            if (cached?.savedAt && Date.now() - cached.savedAt < EPG_CACHE_TTL && Array.isArray(cached.programs))
-                setPrograms(cached.programs);
+            // EPG data can exceed localStorage quotas; persist the guide in IndexedDB.
+            try { localStorage.removeItem(EPG_CACHE_KEY); } catch { /* Ignore unavailable storage. */ }
+            void idbGet<{ savedAt?: number; programs?: XMLTVProgram[] }>(EPG_CACHE_KEY)
+                .then((cached) => {
+                    if (cached?.savedAt && Date.now() - cached.savedAt < EPG_CACHE_TTL && Array.isArray(cached.programs)) {
+                        setPrograms(cached.programs);
+                        setEpgCacheSaved(true);
+                    }
+                })
+                .catch(() => { /* EPG can be loaded again if IndexedDB is unavailable. */ });
         } catch {
             setFavorites([]);
         } finally {
@@ -299,15 +310,63 @@ export default function IPTVPage() {
             const parsed = parseXMLTV(source);
             if (!parsed.length) throw new Error("Keine Programmdaten in der XMLTV-Datei gefunden.");
             setPrograms(parsed);
-            localStorage.setItem(EPG_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), programs: parsed }));
+            let cacheSaved = true;
+            try {
+                await idbSet(EPG_CACHE_KEY, { savedAt: Date.now(), programs: parsed });
+            } catch {
+                cacheSaved = false;
+            }
+            setEpgCacheSaved(cacheSaved);
             saveConfig();
-            setEpgMessage(`${parsed.length.toLocaleString("de-CH")} Sendungen geladen.`);
+            setEpgMessage(cacheSaved
+                ? `${parsed.length.toLocaleString("de-CH")} Sendungen geladen und im Browsercache gespeichert.`
+                : `${parsed.length.toLocaleString("de-CH")} Sendungen geladen, aber der Browsercache konnte nicht gespeichert werden.`);
         } catch (cause) {
             setEpgMessage(
                 cause instanceof Error
                     ? cause.message
                     : "EPG konnte nicht geladen werden. Eventuell blockiert CORS den Zugriff."
             );
+        } finally {
+            setEpgLoading(false);
+        }
+    }
+
+
+    async function loadOnlineEpg() {
+        setEpgLoading(true);
+        setEpgMessage("Online-EPG für Mitteleuropa wird geladen…");
+        try {
+            const response = await fetch("/api/iptv/epg/online?region=central-europe", { cache: "no-store" });
+            if (!response.ok) {
+                const data = (await response.json().catch(() => ({}))) as { error?: string };
+                throw new Error(data.error || "Online-EPG konnte nicht geladen werden.");
+            }
+            const source = await response.text();
+            const document = new DOMParser().parseFromString(source, "application/xml");
+            if (document.querySelector("parsererror")) throw new Error("Die Online-EPG-Datei ist ungültig.");
+            const normalizeName = (value: string) => value.toLocaleLowerCase("de").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, "");
+            const channelIds = new Map<string, string>();
+            for (const guideChannel of Array.from(document.querySelectorAll("channel"))) {
+                const guideId = guideChannel.getAttribute("id");
+                if (!guideId) continue;
+                const guideNames = Array.from(guideChannel.querySelectorAll("display-name")).map((node) => normalizeName(node.textContent || "")).filter(Boolean);
+                const match = channels.find((channel) => [channel.name, channel.tvgId || ""].map(normalizeName).filter(Boolean).some((name) => guideNames.includes(name)));
+                if (match) channelIds.set(guideId, match.tvgId || match.id);
+            }
+            const parsed = parseXMLTV(source).map((program) => ({ ...program, channelId: channelIds.get(program.channelId) || program.channelId }));
+            if (!parsed.length) throw new Error("Die Online-EPG-Datei enthält keine Programmdaten.");
+            setPrograms(parsed);
+            let cacheSaved = true;
+            try {
+                await idbSet(EPG_CACHE_KEY, { savedAt: Date.now(), programs: parsed });
+            } catch {
+                cacheSaved = false;
+            }
+            setEpgCacheSaved(cacheSaved);
+            setEpgMessage(parsed.length.toLocaleString("de-CH") + " Sendungen geladen · " + channelIds.size + " Sender automatisch zugeordnet · " + (cacheSaved ? "im Browsercache gespeichert" : "Cache konnte nicht gespeichert werden") + ". Quelle: epg.today (Mitteleuropa).");
+        } catch (cause) {
+            setEpgMessage(cause instanceof Error ? cause.message : "Online-EPG konnte nicht geladen werden.");
         } finally {
             setEpgLoading(false);
         }
@@ -562,6 +621,9 @@ export default function IPTVPage() {
                                 className="shrink-0">
                                 <CalendarDays className="size-4" /> {epgLoading ? "Lädt…" : "EPG laden"}
                             </Button>
+                            <Button onClick={loadOnlineEpg} disabled={epgLoading || !channels.length} variant="secondary" className="shrink-0">
+                                <CalendarDays className="size-4" /> {epgLoading ? "Lädt…" : "Online-EPG suchen"}
+                            </Button>
                         </div>
                         {epgMessage && (
                             <p className="text-xs text-muted-foreground" role="status">
@@ -570,7 +632,7 @@ export default function IPTVPage() {
                         )}
                         {programs.length > 0 && (
                             <p className="text-xs text-muted-foreground">
-                                EPG gespeichert · {programs.length.toLocaleString("de-CH")} Sendungen · Cache: 6 Stunden
+                                EPG {epgCacheSaved ? "im Browsercache" : "nur geladen"} · {programs.length.toLocaleString("de-CH")} Sendungen · Cache: 6 Stunden
                             </p>
                         )}
                     </section>
