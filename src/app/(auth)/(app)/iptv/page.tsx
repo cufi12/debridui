@@ -332,8 +332,7 @@ export default function IPTVPage() {
     }
 
     function playChannel(channel: IPTVChannel) {
-        setPlayerMessage("Stream wird geladen…");
-        setSelected(channel);
+        openInVlc(channel);
     }
 
     function toggleFavorite(id: string) {
