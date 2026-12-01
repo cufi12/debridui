@@ -10,7 +10,7 @@ const MEDIA_HOSTS = ["vavoo.to", "fu8oefd4v2dvlmaarur6crfp.com"];
 
 function isAllowedMediaUrl(url: URL): boolean {
     const host = url.hostname.toLowerCase();
-    const allowedHost = MEDIA_HOSTS.some((domain) => host === domain || host.endsWith(`. ${domain}`.replace(" ", "")));
+    const allowedHost = MEDIA_HOSTS.some((domain) => host === domain || host.endsWith("." + domain));
     const octets = host.split(".").map(Number);
     const isIpv4 = octets.length === 4 && octets.every((part) =>
         Number.isInteger(part) && part >= 0 && part <= 255
