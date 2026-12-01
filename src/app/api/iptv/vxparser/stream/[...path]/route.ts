@@ -30,21 +30,21 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
     if (!token || !verifyVxParserToken(token) || !upstreamPath.length) {
         return NextResponse.json({ error: "Ungültiger oder fehlender Playlist-Zugriff." }, { status: 401 });
     }
-    // The signed token is only a stream capability. Never expose the bridge's
-    // management/configuration endpoints through this public proxy.
+    // This public capability is intentionally restricted to IPTV live TV only.
+    // Never expose VOD, film, series, or bridge management endpoints here.
     if (
-        !["live", "movie", "series"].includes(upstreamPath[0]) ||
+        upstreamPath[0] !== "live" ||
         upstreamPath.length !== 4 ||
         upstreamPath[1] !== "debridui" ||
         upstreamPath[2] !== "pass" ||
         !/^[A-Za-z0-9_-]+\.m3u8$/i.test(upstreamPath[3])
     ) {
-        return NextResponse.json({ error: "Nicht unterstützter Stream-Pfad." }, { status: 404 });
+        return NextResponse.json({ error: "Nicht unterstützter Live-TV-Stream-Pfad." }, { status: 404 });
     }
 
     const safePath = upstreamPath.map((part) => encodeURIComponent(part)).join("/");
     const streamId = upstreamPath[upstreamPath.length - 1] || "unknown";
-    console.info("[vxparser] Stream proxy request", { streamId });
+    console.info("[vxparser] Live-TV stream proxy request", { streamId });
     try {
         // Keep VXParser's redirect intact. HLS playlists commonly contain relative
         // segment URLs; following the redirect here would serve the remote playlist
@@ -70,7 +70,7 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
                     { status: 502 }
                 );
             }
-            console.info("[vxparser] Stream proxy redirect", {
+            console.info("[vxparser] Live-TV stream proxy redirect", {
                 streamId,
                 status: upstream.status,
                 targetHost: target.hostname,
@@ -78,10 +78,10 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
             return NextResponse.redirect(target, 302);
         }
 
-        console.info("[vxparser] Stream proxy response", { streamId, status: upstream.status });
+        console.info("[vxparser] Live-TV stream proxy response", { streamId, status: upstream.status });
         if (!upstream.ok || !upstream.body) {
             return NextResponse.json(
-                { error: "VXParser konnte den Stream nicht öffnen." },
+                { error: "VXParser konnte den Live-TV-Stream nicht öffnen." },
                 { status: upstream.status || 502 }
             );
         }
@@ -92,7 +92,7 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
         headers.set("X-Content-Type-Options", "nosniff");
         return new Response(upstream.body, { status: 200, headers });
     } catch (error) {
-        console.error("[vxparser] Stream proxy failed", {
+        console.error("[vxparser] Live-TV stream proxy failed", {
             streamId,
             error: error instanceof Error ? error.message : "unknown",
         });
