@@ -25,10 +25,23 @@ export async function GET(request: NextRequest) {
             },
         });
     } catch (error) {
+        const reason = error instanceof Error ? error.message : "Unbekannter VXParser-Fehler";
+        const catalogNotReady = /keine Live-Sender|konnte die Live-Sender nicht abrufen/i.test(reason);
+
+        if (catalogNotReady) {
+            // VXParser can return an empty catalog or SQLite "database is locked"
+            // while its first sequential DB/M3U8 refresh is still running.
+            console.warn("[vxparser] Live catalog is not ready yet; client should retry");
+            return NextResponse.json(
+                { error: "VXParser baut den Senderkatalog gerade auf. Bitte in etwa 30 Sekunden erneut versuchen." },
+                { status: 503, headers: { "Retry-After": "30", "Cache-Control": "no-store" } }
+            );
+        }
+
         console.error("[vxparser] Live playlist generation failed", error);
         return NextResponse.json(
-            { error: "VXParser ist nicht verfügbar oder hat keine Live-Sender geliefert." },
-            { status: 503 }
+            { error: "VXParser ist derzeit nicht verfügbar." },
+            { status: 503, headers: { "Cache-Control": "no-store" } }
         );
     }
 }
