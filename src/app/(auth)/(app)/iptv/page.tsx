@@ -352,8 +352,22 @@ export default function IPTVPage() {
 
         let cancelled = false;
         let hls: { destroy: () => void } | null = null;
-        const onVideoError = () => setPlayerMessage("Wiedergabe fehlgeschlagen. Der Stream ist möglicherweise nicht verfügbar oder nicht kompatibel.");
+        let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+        let networkRecoveries = 0;
+        let mediaRecoveries = 0;
+        let reportedPlayback = false;
+        const onVideoError = () => {
+            if (!cancelled) setPlayerMessage("Der Browser hat die Wiedergabe abgebrochen. Stream-Format oder Verbindung prüfen.");
+        };
+        const onVideoPlaying = () => {
+            if (!cancelled) setPlayerMessage("Wiedergabe läuft.");
+        };
+        const onVideoWaiting = () => {
+            if (!cancelled) setPlayerMessage("Stream puffert…");
+        };
         video.addEventListener("error", onVideoError);
+        video.addEventListener("playing", onVideoPlaying);
+        video.addEventListener("waiting", onVideoWaiting);
         setPlayerMessage("Stream wird geladen…");
 
         void (async () => {
@@ -366,17 +380,48 @@ export default function IPTVPage() {
                         enableWorker: true,
                         lowLatencyMode: false,
                         backBufferLength: 30,
+                        manifestLoadingMaxRetry: 4,
+                        manifestLoadingRetryDelay: 1000,
+                        manifestLoadingMaxRetryTimeout: 8000,
+                        levelLoadingMaxRetry: 4,
+                        levelLoadingRetryDelay: 1000,
+                        fragLoadingMaxRetry: 6,
+                        fragLoadingRetryDelay: 1000,
+                        fragLoadingMaxRetryTimeout: 10000,
                     });
                     hls = instance;
                     instance.on(Hls.Events.MANIFEST_PARSED, () => {
                         if (!cancelled) setPlayerMessage("Stream geladen. Wiedergabe starten.");
                     });
+                    instance.on(Hls.Events.FRAG_BUFFERED, () => {
+                        if (!cancelled && !reportedPlayback) {
+                            reportedPlayback = true;
+                            setPlayerMessage("Videodaten empfangen. Wiedergabe starten.");
+                        }
+                    });
                     instance.on(Hls.Events.ERROR, (_event, data) => {
                         if (!data.fatal || cancelled) return;
+                        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 3) {
+                            networkRecoveries += 1;
+                            setPlayerMessage(`Verbindung unterbrochen – neuer Versuch ${networkRecoveries}/3…`);
+                            if (recoveryTimer) clearTimeout(recoveryTimer);
+                            recoveryTimer = setTimeout(() => {
+                                if (!cancelled) instance.startLoad();
+                            }, 1200 * networkRecoveries);
+                            return;
+                        }
+                        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
+                            mediaRecoveries += 1;
+                            setPlayerMessage("Videoformat wird neu initialisiert…");
+                            instance.recoverMediaError();
+                            return;
+                        }
                         setPlayerMessage(
                             data.type === Hls.ErrorTypes.NETWORK_ERROR
-                                ? "Netzwerkfehler beim Laden des Streams."
-                                : "Der Stream konnte nicht decodiert werden."
+                                ? "Stream nicht erreichbar – Netzwerkfehler nach mehreren Versuchen."
+                                : data.type === Hls.ErrorTypes.MEDIA_ERROR
+                                  ? "Der Browser kann das Videoformat nicht decodieren."
+                                  : "Der HLS-Player hat einen nicht behebbaren Fehler festgestellt."
                         );
                     });
                     // Attach the media element before loading the manifest. This avoids
@@ -405,6 +450,9 @@ export default function IPTVPage() {
         return () => {
             cancelled = true;
             video.removeEventListener("error", onVideoError);
+            video.removeEventListener("playing", onVideoPlaying);
+            video.removeEventListener("waiting", onVideoWaiting);
+            if (recoveryTimer) clearTimeout(recoveryTimer);
             if (hls) hls.destroy();
             video.pause();
             video.removeAttribute("src");
@@ -615,13 +663,6 @@ export default function IPTVPage() {
                         placeholder="Sender, Gruppe oder TVG-ID suchen…"
                         aria-label="Sender suchen"
                     />
-                    <section className="rounded-lg border border-border/60 p-3 space-y-2">
-                        <h2 className="text-sm font-medium">Wiedergabe mit VLC</h2>
-                        <p className="text-sm text-muted-foreground">
-                            Der integrierte Browser-Player ist entfernt. Tippe einen Sender an, um ihn direkt in VLC zu
-                            öffnen.
-                        </p>
-                    </section>
                     <section className="rounded-lg border border-border/60 p-3 space-y-3">
                         <div className="flex flex-col sm:flex-row gap-2">
                             <Input
@@ -860,7 +901,7 @@ export default function IPTVPage() {
             )}
             {!channels.length && (
                 <p className="text-xs text-muted-foreground">
-                    Sender werden direkt mit VLC geöffnet. Playlist- und EPG-Adressen bleiben lokal in diesem Browser
+                    Senderliste wird geladen. Playlist- und EPG-Einstellungen bleiben lokal in diesem Browser
                     gespeichert.
                 </p>
             )}
