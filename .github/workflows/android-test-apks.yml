@@ -2,6 +2,12 @@ name: Build DebridUI Test APKs
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - test/vxparser-mainline-20261129
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-test-apks.yml'
 
 permissions:
   contents: read
