@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
             // while its first sequential DB/M3U8 refresh is still running.
             console.warn("[vxparser] Live catalog is not ready yet; client should retry");
             return NextResponse.json(
-                { error: "VXParser baut den Senderkatalog gerade auf. Bitte in etwa 30 Sekunden erneut versuchen." },
+                { error: "VXParser baut den Senderkatalog gerade auf. Die erste Initialisierung kann einige Minuten dauern; die Seite versucht automatisch erneut." },
                 { status: 503, headers: { "Retry-After": "30", "Cache-Control": "no-store" } }
             );
         }
