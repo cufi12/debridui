@@ -20,7 +20,7 @@ function m3uAttribute(value: unknown): string {
  * The upstream get.php endpoint also includes thousands of VOD entries,
  * which made the full M3U exceed DebridUI's request timeout.
  */
-export async function createVxParserLivePlaylist(proxyPrefix: string): Promise<string> {
+export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: string): Promise<string> {
     const apiBase = "http://127.0.0.1:8080/player_api.php?username=debridui&password=pass&action=";
     const [categoriesResponse, streamsResponse] = await Promise.all([
         fetch(apiBase + "get_live_categories", {
@@ -50,7 +50,7 @@ export async function createVxParserLivePlaylist(proxyPrefix: string): Promise<s
         }
     }
 
-    const lines = ["#EXTM3U"];
+    const lines = [epgUrl ? `#EXTM3U url-tvg="${m3uAttribute(epgUrl)}"` : "#EXTM3U"];
     for (const stream of streams) {
         const streamId = String(stream.stream_id ?? "").trim();
         const name = m3uAttribute(stream.name);
