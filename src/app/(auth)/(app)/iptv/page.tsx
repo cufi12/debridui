@@ -25,7 +25,12 @@ async function fetchIPTVText(url: string): Promise<string> {
     for (let attempt = 0; attempt < attempts; attempt++) {
         let response: Response;
         try {
-            const requestUrl = url.startsWith("/") ? url : "/api/iptv/proxy?url=" + encodeURIComponent(url);
+            const parsedUrl = new URL(url, window.location.origin);
+            const isSameOrigin = parsedUrl.origin === window.location.origin;
+            const requestUrl =
+                url.startsWith("/") || isSameOrigin
+                    ? parsedUrl.pathname + parsedUrl.search
+                    : "/api/iptv/proxy?url=" + encodeURIComponent(url);
             response = await fetch(requestUrl, { method: "GET", cache: "no-store" });
         } catch (cause) {
             if (!isInternalVxParser || attempt === attempts - 1) throw cause;
@@ -177,13 +182,17 @@ export default function IPTVPage() {
                 }
                 const embeddedEpg = source.match(/(?:url-tvg|x-tvg-url)="([^"]+)"/i)?.[1];
                 const currentConfig = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") as IPTVConfig;
-                if (embeddedEpg && !currentConfig.epgUrl) setEpgUrl(embeddedEpg);
+                const isVxParserPlaylist = savedUrl === "/api/iptv/vxparser/playlist";
+                const effectiveEpg = embeddedEpg && (isVxParserPlaylist || !currentConfig.epgUrl)
+                    ? embeddedEpg
+                    : currentConfig.epgUrl || "";
+                if (effectiveEpg) setEpgUrl(effectiveEpg);
                 localStorage.setItem(
                     STORAGE_KEY,
                     JSON.stringify({
                         ...currentConfig,
                         playlistUrl: savedUrl,
-                        epgUrl: currentConfig.epgUrl || embeddedEpg || "",
+                        epgUrl: effectiveEpg,
                     })
                 );
             })
@@ -275,8 +284,10 @@ export default function IPTVPage() {
                 /* IndexedDB remains the durable cache. */
             }
             const embeddedEpg = source.match(/(?:url-tvg|x-tvg-url)="([^"]+)"/i)?.[1];
-            if (embeddedEpg && !epgUrl) setEpgUrl(embeddedEpg);
-            saveConfig(playlistUrl.trim(), epgUrl || embeddedEpg || "");
+            const isVxParserPlaylist = playlistUrl.trim() === "/api/iptv/vxparser/playlist";
+            const effectiveEpg = embeddedEpg && (isVxParserPlaylist || !epgUrl) ? embeddedEpg : epgUrl;
+            if (effectiveEpg) setEpgUrl(effectiveEpg);
+            saveConfig(playlistUrl.trim(), effectiveEpg || "");
         } catch (cause) {
             setError(
                 cause instanceof Error
