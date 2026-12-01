@@ -90,6 +90,8 @@ export default function IPTVPage() {
     const [configReady, setConfigReady] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
     const autoLoadUrlRef = useRef("");
+    const videoRef = useRef<HTMLVideoElement | null>(null);
+    const [playerMessage, setPlayerMessage] = useState("Player wird vorbereitet…");
 
     useEffect(() => {
         try {
@@ -319,8 +321,8 @@ export default function IPTVPage() {
     }
 
     function playChannel(channel: IPTVChannel) {
+        setPlayerMessage("Stream wird geladen…");
         setSelected(channel);
-        openInVlc(channel);
     }
 
     function toggleFavorite(id: string) {
@@ -332,6 +334,68 @@ export default function IPTVPage() {
     }
 
     const nowNext = selected ? getNowNext(selected, programs) : null;
+
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!selected || !video) return;
+
+        let cancelled = false;
+        let hls: { destroy: () => void } | null = null;
+        const onVideoError = () => setPlayerMessage("Wiedergabe fehlgeschlagen. Der Stream ist möglicherweise nicht verfügbar oder nicht kompatibel.");
+        video.addEventListener("error", onVideoError);
+        setPlayerMessage("Stream wird geladen…");
+
+        void (async () => {
+            try {
+                const Hls = (await import("hls.js")).default;
+                if (cancelled) return;
+
+                if (Hls.isSupported()) {
+                    const instance = new Hls({
+                        enableWorker: true,
+                        lowLatencyMode: false,
+                        backBufferLength: 30,
+                    });
+                    hls = instance;
+                    instance.on(Hls.Events.MANIFEST_PARSED, () => {
+                        if (!cancelled) setPlayerMessage("Stream geladen. Wiedergabe starten.");
+                    });
+                    instance.on(Hls.Events.ERROR, (_event, data) => {
+                        if (!data.fatal || cancelled) return;
+                        setPlayerMessage(
+                            data.type === Hls.ErrorTypes.NETWORK_ERROR
+                                ? "Netzwerkfehler beim Laden des Streams."
+                                : "Der Stream konnte nicht decodiert werden."
+                        );
+                    });
+                    instance.loadSource(selected.url);
+                    instance.attachMedia(video);
+                    return;
+                }
+
+                if (video.canPlayType("application/vnd.apple.mpegurl")) {
+                    video.src = selected.url;
+                    video.load();
+                    setPlayerMessage("Stream geladen. Wiedergabe starten.");
+                    return;
+                }
+
+                setPlayerMessage("Dieser Browser unterstützt keine HLS-Wiedergabe.");
+            } catch {
+                if (!cancelled) setPlayerMessage("Der HLS-Player konnte nicht gestartet werden.");
+            }
+        })();
+
+        return () => {
+            cancelled = true;
+            video.removeEventListener("error", onVideoError);
+            if (hls) hls.destroy();
+            video.pause();
+            video.removeAttribute("src");
+            video.load();
+        };
+    }, [selected]);
+
 
     useEffect(() => {
         function handleRemoteKey(event: KeyboardEvent) {
@@ -590,8 +654,21 @@ export default function IPTVPage() {
                                             <X className="size-4" />
                                         </Button>
                                     </div>
-                                    <Button className="w-full" onClick={() => openInVlc(selected)}>
-                                        <Play className="size-4" /> Erneut mit VLC öffnen
+                                    <div className="overflow-hidden rounded-md bg-black">
+                                        <video
+                                            ref={videoRef}
+                                            className="aspect-video w-full"
+                                            controls
+                                            playsInline
+                                            preload="none"
+                                            aria-label={`Live-TV: ${selected.name}`}
+                                        />
+                                    </div>
+                                    <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+                                        {playerMessage}
+                                    </p>
+                                    <Button className="w-full" variant="outline" onClick={() => openInVlc(selected)}>
+                                        <Play className="size-4" /> Alternativ mit VLC öffnen
                                     </Button>
                                     {nowNext?.current && (
                                         <div className="rounded-md bg-muted/40 p-3 text-sm">
