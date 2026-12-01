@@ -345,7 +345,7 @@ export default function IPTVPage() {
             const source = await response.text();
             const document = new DOMParser().parseFromString(source, "application/xml");
             if (document.querySelector("parsererror")) throw new Error("Die Online-EPG-Datei ist ungültig.");
-            const normalizeName = (value: string) => value.toLocaleLowerCase("de").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, "");
+            const normalizeName = (value: string) => value.toLocaleLowerCase("de").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "");
             const channelIds = new Map<string, string>();
             for (const guideChannel of Array.from(document.querySelectorAll("channel"))) {
                 const guideId = guideChannel.getAttribute("id");
