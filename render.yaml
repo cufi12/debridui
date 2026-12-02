@@ -1,0 +1,12 @@
+# Keep the existing production web service, but run the Docker image that
+# starts both the Next.js app and its local VXParser sidecar.
+services:
+  - type: web
+    name: debridui
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    autoDeploy: true
+    healthCheckPath: /

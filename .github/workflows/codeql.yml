@@ -1,4 +1,5 @@
 name: CodeQL
+# Trigger a fresh CodeQL run for the VXParser integration PR.
 
 on:
   push:
