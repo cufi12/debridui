@@ -1,4 +1,5 @@
 name: Build DebridUI VXParser test APKs
+# Push builds publish the two APK files as separate prerelease assets.
 
 on:
   pull_request:
