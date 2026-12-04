@@ -86,7 +86,7 @@ class MainActivity : Activity() {
 
         setContentView(webView)
         if (savedInstanceState == null) {
-            webView.loadUrl("https://debridui.onrender.com/login")
+            webView.loadUrl("https://debridui-vxparser-integration-test.onrender.com/login")
         } else {
             webView.restoreState(savedInstanceState)
         }
