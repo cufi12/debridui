@@ -97,12 +97,30 @@ class MainActivity : Activity() {
         if (scheme == "https" || scheme == "http") return false
 
         return try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri))
+            val launchIntent = if (scheme == "intent") {
+                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Intent.ACTION_VIEW, uri)
+            }
+            val resolved = launchIntent.resolveActivity(packageManager)
+            if (resolved == null) {
+                val fallbackUrl = launchIntent.getStringExtra("browser_fallback_url")
+                if (!fallbackUrl.isNullOrBlank()) {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)))
+                } else {
+                    Toast.makeText(this, "VLC-Link kann nicht geöffnet werden. Bitte VLC aktualisieren.", Toast.LENGTH_LONG).show()
+                }
+            } else {
+                startActivity(launchIntent)
+            }
             true
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "Keine passende App zum Öffnen des Links gefunden.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "VLC konnte den Sender nicht öffnen.", Toast.LENGTH_LONG).show()
             true
         } catch (_: Exception) {
+            Toast.makeText(this, "Der VLC-Link ist ungültig oder konnte nicht geöffnet werden.", Toast.LENGTH_LONG).show()
             true
         }
     }
