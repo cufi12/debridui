@@ -1,6 +1,11 @@
 name: Build DebridUI VXParser test APKs
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-vxparser-test.yml"
   push:
     branches:
       - test/vxparser-apk-20261204
@@ -64,6 +69,7 @@ jobs:
           retention-days: 14
 
       - name: Publish separate test release
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: vxparser-apk-test-${{ github.run_number }}
