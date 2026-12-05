@@ -34,7 +34,7 @@ def patch_vavoo_resolver(vavoo_file: Path) -> None:
         "mediahubmx-signature": signature,
     }
     _data = {"language": "de", "region": "AT", "url": link, "clientVersion": "3.0.2"}
-    url = "https://vavoo.to/mediahubmx-resolve.json"
+    url = "https://vavoo.to/vto-cluster/mediahubmx-resolve.json"
     try:
         response = requests.post(
             url,
