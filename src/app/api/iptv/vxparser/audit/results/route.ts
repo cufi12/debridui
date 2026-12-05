@@ -20,9 +20,12 @@ export async function GET(request: Request) {
     try {
         const rows = await db.execute(sql`SELECT channel_id, status, stage, detail, attempts, checked_at
             FROM vxparser_live_audit_results ORDER BY channel_id`);
-        return NextResponse.json({ results: rows }, {
-            headers: { "Cache-Control": "no-store" },
-        });
+        return NextResponse.json(
+            { results: rows },
+            {
+                headers: { "Cache-Control": "no-store" },
+            }
+        );
     } catch {
         return NextResponse.json({ error: "Audit-Ergebnisse derzeit nicht verfügbar." }, { status: 503 });
     }
@@ -41,18 +44,29 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Es sind 1 bis 50 Audit-Ergebnisse erforderlich." }, { status: 400 });
     }
     const allowedStatuses = new Set(["playable", "resolve_failed", "manifest_failed", "segment_failed", "errors"]);
-    const safeResults: Array<{ channel_id: number; status: string; stage: string | null; detail: string | null; attempts: number }> = [];
+    const safeResults: Array<{
+        channel_id: number;
+        status: string;
+        stage: string | null;
+        detail: string | null;
+        attempts: number;
+    }> = [];
     for (const item of results) {
-        if (!item || !Number.isSafeInteger(item.channel_id) || item.channel_id < 1 ||
-            !allowedStatuses.has(item.status) || !Number.isSafeInteger(item.attempts) ||
-            item.attempts < 1 || item.attempts > 3) {
+        if (
+            !item ||
+            !Number.isSafeInteger(item.channel_id) ||
+            item.channel_id < 1 ||
+            !allowedStatuses.has(item.status) ||
+            !Number.isSafeInteger(item.attempts) ||
+            item.attempts < 1 ||
+            item.attempts > 3
+        ) {
             return NextResponse.json({ error: "Ungültiger Audit-Datensatz." }, { status: 400 });
         }
         const stage = typeof item.stage === "string" ? item.stage.slice(0, 80) : null;
         const detail = typeof item.detail === "string" ? item.detail.slice(0, 120) : null;
         // Store diagnostic labels only; reject URLs, credentials, and arbitrary upstream text.
-        if ((stage && !/^[A-Za-z0-9_.-]+$/.test(stage)) ||
-            (detail && !/^[A-Za-z0-9 _;:=().-]+$/.test(detail))) {
+        if ((stage && !/^[A-Za-z0-9_.-]+$/.test(stage)) || (detail && !/^[A-Za-z0-9 _;:=().-]+$/.test(detail))) {
             return NextResponse.json({ error: "Audit-Details enthalten unzulässige Zeichen." }, { status: 400 });
         }
         safeResults.push({ channel_id: item.channel_id, status: item.status, stage, detail, attempts: item.attempts });
