@@ -683,8 +683,37 @@ def _diagnose_live_api():
 
 
 
+async def _periodic_catalog_refresh():
+    """Refresh the live channel catalog every 12 hours while the service is awake."""
+    interval_seconds = 12 * 60 * 60
+    while True:
+        await asyncio.sleep(interval_seconds)
+        if not _refresh_lock.acquire(blocking=False):
+            print("[vxparser] Scheduled catalog refresh skipped: another refresh is active", flush=True)
+            continue
+        db_process = services.proc.get("db_p")
+        playlist_process = services.proc.get("m3u8_p")
+        if (db_process and db_process.is_alive()) or (playlist_process and playlist_process.is_alive()):
+            _refresh_lock.release()
+            print("[vxparser] Scheduled catalog refresh skipped: an unmanaged VxParser process is active", flush=True)
+            continue
+        run_id = int(time.time())
+        _set_refresh_result(run_id, "running")
+        print(f"[vxparser] Scheduled automatic live catalog refresh started run_id={run_id}", flush=True)
+        await _run_refresh_pipeline(run_id)
+
+
+_periodic_refresh_task = None
+
+
 @app.on_event("startup")
 async def _restore_empty_channel_catalog():
+    global _periodic_refresh_task
+    if _periodic_refresh_task is None or _periodic_refresh_task.done():
+        _periodic_refresh_task = asyncio.create_task(
+            _periodic_catalog_refresh(), name="vxparser-periodic-catalog-refresh"
+        )
+        print("[vxparser] Automatic live catalog refresh scheduled every 12 hours", flush=True)
     # Render's free web service has an ephemeral filesystem. After a restart
     # the upstream SQLite channel catalog may be empty, so rebuild it once.
     try:
