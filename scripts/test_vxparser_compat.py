@@ -25,6 +25,8 @@ def sky_dbfill():
             self.assertIn("for attempt in range(3):", patched)
             self.assertIn("isinstance(payload.get(\"items\"), list)", patched)
             self.assertIn("skipping this group after 3 attempts", patched)
+            self.assertIn("Vavoo signature endpoint status=", patched)
+            self.assertIn("timeout=(5, 20)", patched)
             patch_vavoo_catalog(path)
             self.assertEqual(path.read_text(encoding="utf-8"), patched)
 
