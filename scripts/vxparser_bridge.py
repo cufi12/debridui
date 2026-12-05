@@ -248,9 +248,13 @@ async def _audit_all_live_sources(batch_size=25):
                 status TEXT NOT NULL,
                 stage TEXT,
                 detail TEXT,
-                checked_at TEXT NOT NULL
+                checked_at TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 1
             )
         """)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(vx_live_audit_results)")}
+        if "attempts" not in columns:
+            conn.execute("ALTER TABLE vx_live_audit_results ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1")
         conn.commit()
         return conn
 
@@ -259,7 +263,7 @@ async def _audit_all_live_sources(batch_size=25):
             url,
             headers={"Range": byte_range, "User-Agent": "Mozilla/5.0"},
             stream=True,
-            timeout=(3, 6),
+            timeout=(3, 12),
         ) as response:
             if response.status_code not in (200, 206):
                 return response.status_code, b"", response.url
@@ -275,12 +279,12 @@ async def _audit_all_live_sources(batch_size=25):
                     break
             return response.status_code, b"".join(chunks), response.url
 
-    def persist(conn, channel_id, status, stage=None, detail=None):
+    def persist(conn, channel_id, status, stage=None, detail=None, attempts=1):
         conn.execute(
             "INSERT OR REPLACE INTO vx_live_audit_results "
-            "(channel_id,status,stage,detail,checked_at) VALUES (?,?,?,?,?)",
+            "(channel_id,status,stage,detail,checked_at,attempts) VALUES (?,?,?,?,?,?)",
             (channel_id, status, stage, str(detail or "")[:180],
-             datetime.now(timezone.utc).isoformat()),
+             datetime.now(timezone.utc).isoformat(), attempts),
         )
         conn.commit()
 
@@ -291,14 +295,18 @@ async def _audit_all_live_sources(batch_size=25):
             "SELECT id FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id"
         ).fetchall()
         done_rows = connection.execute(
-            "SELECT channel_id,status,stage,detail FROM vx_live_audit_results"
+            "SELECT channel_id,status,stage,detail,attempts FROM vx_live_audit_results"
         ).fetchall()
         done = {row[0]: row[1:] for row in done_rows}
         totals = {"playable": 0, "resolve_failed": 0, "manifest_failed": 0,
                   "segment_failed": 0, "errors": 0}
-        for _, (status, _, _) in done.items():
+        for _, (status, _, _, _) in done.items():
             if status in totals:
                 totals[status] += 1
+        retryable = {
+            cid for cid, (status, stage, detail, attempts) in done.items()
+            if status == "errors" and attempts < 3
+        }
         _live_audit.update({
             "status": "running",
             "started_at": _live_audit.get("started_at") or datetime.now(timezone.utc).isoformat(),
@@ -308,7 +316,7 @@ async def _audit_all_live_sources(batch_size=25):
             **totals,
             "failed_channels": [
                 {"channel_id": cid, "stage": stage, "detail": detail}
-                for cid, (status, stage, detail) in done.items()
+                for cid, (status, stage, detail, attempts) in done.items()
                 if status != "playable"
             ][:250],
         })
@@ -320,10 +328,12 @@ async def _audit_all_live_sources(batch_size=25):
 
         processed_this_batch = 0
         for (channel_id,) in rows:
-            if channel_id in done:
+            previous = done.get(channel_id)
+            if previous is not None and channel_id not in retryable:
                 continue
             if processed_this_batch >= batch_size:
                 break
+            attempt = (previous[3] + 1) if previous else 1
             status_name, stage, detail = "errors", "request", "unknown"
             try:
                 # Resolver is local and quick; keep its SQLite access on the event-loop thread.
@@ -390,10 +400,13 @@ async def _audit_all_live_sources(batch_size=25):
             except Exception as exc:
                 status_name, stage, detail = "errors", "exception", f"{type(exc).__name__}: {exc}"
 
-            persist(connection, channel_id, status_name, stage, detail)
+            persist(connection, channel_id, status_name, stage, detail, attempt)
             processed_this_batch += 1
-            done[channel_id] = (status_name, stage, str(detail or "")[:180])
-            _live_audit["checked"] += 1
+            if previous and previous[0] in totals:
+                _live_audit[previous[0]] = max(0, _live_audit[previous[0]] - 1)
+            done[channel_id] = (status_name, stage, str(detail or "")[:180], attempt)
+            if previous is None:
+                _live_audit["checked"] += 1
             _live_audit[status_name] += 1
             if status_name != "playable":
                 item = {"channel_id": channel_id, "stage": stage, "detail": str(detail)[:180]}
@@ -411,7 +424,13 @@ async def _audit_all_live_sources(batch_size=25):
                 )
             await asyncio.sleep(0.2)
 
-        remaining = max(0, len(rows) - len(done))
+        pending = {
+            channel_id for (channel_id,) in rows
+            if channel_id not in done or (
+                done[channel_id][0] == "errors" and done[channel_id][3] < 3
+            )
+        }
+        remaining = len(pending)
         _live_audit["status"] = "completed" if remaining == 0 else "paused"
         print(f"[STREAM-AUDIT] batch finished processed={processed_this_batch} remaining={remaining}", flush=True)
     except Exception as exc:
