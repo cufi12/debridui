@@ -24,7 +24,7 @@ function m3uAttribute(value: unknown): string {
  */
 export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: string): Promise<string> {
     const apiBase = "http://127.0.0.1:8080/player_api.php?username=debridui&password=pass&action=";
-    const [categoriesResponse, streamsResponse] = await Promise.all([
+    const [categoriesResponse, streamsResponse, auditResponse] = await Promise.all([
         fetch(apiBase + "get_live_categories", {
             cache: "no-store",
             signal: AbortSignal.timeout(15000),
@@ -33,6 +33,10 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
             cache: "no-store",
             signal: AbortSignal.timeout(15000),
         }),
+        fetch("http://127.0.0.1:8080/debridui/audit/unplayable", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(5000),
+        }).catch(() => null),
     ]);
 
     if (!categoriesResponse.ok || !streamsResponse.ok) {
@@ -43,6 +47,24 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
     const streams = (await streamsResponse.json()) as LiveStream[];
     if (!Array.isArray(categories) || !Array.isArray(streams) || streams.length === 0) {
         throw new Error("VXParser hat keine Live-Sender geliefert.");
+    }
+
+    // Hide only channels that failed all three manifest/segment audit attempts.
+    // Unchecked and transiently failing channels remain available in the playlist.
+    let excludedIds = new Set<string>();
+    if (auditResponse?.ok) {
+        try {
+            const audit = (await auditResponse.json()) as { channel_ids?: unknown };
+            if (Array.isArray(audit.channel_ids)) {
+                excludedIds = new Set(
+                    audit.channel_ids
+                        .filter((id): id is number | string => typeof id === "number" || typeof id === "string")
+                        .map((id) => String(id))
+                );
+            }
+        } catch {
+            // Keep the full catalog if audit metadata is temporarily unreadable.
+        }
     }
 
     const categoryNames = new Map<string, string>();
@@ -57,7 +79,7 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
     for (const stream of streams) {
         const streamId = String(stream.stream_id ?? "").trim();
         const name = m3uAttribute(stream.name);
-        if (!/^[A-Za-z0-9_-]+$/.test(streamId) || !name) continue;
+        if (!/^[A-Za-z0-9_-]+$/.test(streamId) || !name || excludedIds.has(streamId)) continue;
 
         const group = m3uAttribute(categoryNames.get(String(stream.category_id)) || "Live-TV");
         const epgId = m3uAttribute(stream.epg_channel_id);
