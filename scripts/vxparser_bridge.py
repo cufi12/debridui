@@ -332,3 +332,52 @@ async def debridui_refresh(payload: dict = Body(...)):
         print(f"[vxparser] Could not start refresh worker: {error}", flush=True)
         raise HTTPException(status_code=500, detail="Refresh worker could not be started.") from exc
     return {"success": True, "runId": run_id, "status": "started"}
+
+
+@app.get("/debridui/channels/eagle")
+async def debridui_eagle_channels():
+    """Return Eagle channel metadata only; never expose signed URLs or credentials."""
+    try:
+        connection = sqlite3.connect(common.db1, timeout=5)
+        connection.row_factory = sqlite3.Row
+        columns = [row["name"] for row in connection.execute("PRAGMA table_info(channel)").fetchall()]
+        if "id" not in columns:
+            raise RuntimeError("channel table has no id column")
+        safe_columns = [
+            name for name in columns
+            if name.lower() in {
+                "id", "name", "title", "category", "category_id", "group",
+                "group_id", "grp", "type", "provider", "source", "country",
+                "language", "logo", "hls", "url"
+            }
+        ]
+        searchable = [
+            name for name in safe_columns
+            if name.lower() not in {"id", "hls", "url", "logo"}
+        ]
+        if not searchable:
+            searchable = [name for name in safe_columns if name.lower() != "id"]
+        if searchable:
+            predicate = " OR ".join('LOWER(COALESCE(CAST("' + name.replace('"', '""') + '" AS TEXT), \'\')) LIKE ?' for name in searchable)
+            rows = connection.execute(
+                "SELECT " + ", ".join('"' + name.replace('"', '""') + '"' for name in safe_columns) +
+                " FROM channel WHERE " + predicate + " ORDER BY id LIMIT 5000",
+                tuple("%eagle%" for _ in searchable),
+            ).fetchall()
+        else:
+            rows = []
+        total = connection.execute("SELECT COUNT(*) FROM channel").fetchone()[0]
+        result = []
+        for row in rows:
+            item = {}
+            for name in safe_columns:
+                if name.lower() in {"hls", "url"}:
+                    item["has_hls" if name.lower() == "hls" else "has_legacy_url"] = bool(row[name])
+                elif name.lower() != "logo":
+                    item[name] = row[name]
+            result.append(item)
+        connection.close()
+        return {"total_channels": total, "eagle_matches": len(result), "channels": result}
+    except Exception as exc:
+        print(f"[vxparser] Eagle catalog read failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Eagle-Kanalkatalog ist derzeit nicht lesbar.")
