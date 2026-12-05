@@ -21,6 +21,8 @@ function isPrivateAddress(address: string): boolean {
             (a === 100 && b >= 64 && b <= 127)
         );
     }
+    const mappedIpv4 = value.match(/^::ffff:(\\d+\\.\\d+\\.\\d+\\.\\d+)$/);
+    if (mappedIpv4) return isPrivateAddress(mappedIpv4[1]);
     if (isIP(value) === 6) {
         return (
             value === "::" ||
@@ -80,7 +82,7 @@ async function fetchPublicTarget(
     for (let redirects = 0; redirects <= 5; redirects += 1) {
         const safe = await validateTarget(current);
         if (!safe) return null;
-        const requestHeaders = new Headers(headers);
+        const requestHeaders = new Headers({ "User-Agent": "Mozilla/5.0", ...headers });
         if (range) requestHeaders.set("Range", range);
         const response = await fetch(safe, {
             headers: requestHeaders,
@@ -130,7 +132,7 @@ async function serveUpstream(
                     let result = line;
                     for (const match of matches) {
                         const reference = match[1];
-                        if (!reference || reference.startsWith("data:")) continue;
+                        if (!reference || /^(data:|skd:)/i.test(reference)) continue;
                         const absolute = new URL(reference, upstream.url || url).toString();
                         const replacement = proxyUrl(request.nextUrl.origin, token, absolute, headers);
                         result = result.replace(`URI="${reference}"`, `URI="${replacement}"`);
