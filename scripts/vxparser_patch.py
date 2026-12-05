@@ -1,18 +1,15 @@
 """Patch VXParser's Vavoo resolver for current HTTP request semantics."""
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 
 def patch_vavoo_resolver(vavoo_file: Path) -> None:
-    """Remove the stale fixed Content-Length and validate resolver responses.
+    """Use the current Vavoo Android client identity and robust response handling.
 
-    VXParser 1.5.0 hard-codes Content-Length: 115 even though the JSON body
-    contains a variable-length channel URL. Proxies/CDNs can reject the
-    truncated request with HTTP 400; indexing the error response at [0]
-    then raises KeyError: 0. Let requests calculate Content-Length and handle
-    list/dict/error responses without crashing the FastAPI live endpoint.
+    VXParser 1.5.0 ships an older MediaHubMX client identity/version. The
+    current resolver expects the Android okhttp client identity and app
+    version 3.1.21. requests calculates Content-Length from the actual JSON.
     """
     source = vavoo_file.read_text(encoding="utf-8")
     start = source.find("def resolve_link(link):")
@@ -22,18 +19,18 @@ def patch_vavoo_resolver(vavoo_file: Path) -> None:
 
     replacement = '''def resolve_link(link):
     _headers = {
-        "user-agent": "MediaHubMX/2",
+        "user-agent": "okhttp/4.11.0",
         "accept": "application/json",
         "content-type": "application/json; charset=utf-8",
         "accept-encoding": "gzip",
         "mediahubmx-signature": getWatchedSig(),
     }
-    _data = {"language": "de", "region": "AT", "url": link, "clientVersion": "3.0.2"}
+    _data = {"language": "de", "region": "AT", "url": link, "clientVersion": "3.1.21"}
     url = "https://vavoo.to/mediahubmx-resolve.json"
     try:
         response = requests.post(
             url,
-            data=json.dumps(_data),
+            json=_data,
             headers=_headers,
             timeout=(5, 15),
         )
