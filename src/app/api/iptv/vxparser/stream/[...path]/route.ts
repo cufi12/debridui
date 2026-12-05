@@ -1,11 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { NextRequest, NextResponse } from "next/server";
-import {
-    decodeVxParserStreamTarget,
-    encodeVxParserStreamTarget,
-    verifyVxParserToken,
-} from "@/lib/iptv/vxparser-token";
+import { decodeVxParserStreamTarget, encodeVxParserStreamTarget, verifyVxParserToken } from "@/lib/iptv/vxparser-token";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,15 +10,29 @@ function isPrivateAddress(address: string): boolean {
     const value = address.toLowerCase().split("%")[0];
     if (isIP(value) === 4) {
         const [a, b] = value.split(".").map(Number);
-        return a === 0 || a === 10 || a === 127 || a >= 224 ||
-            (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-            (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+        return (
+            a === 0 ||
+            a === 10 ||
+            a === 127 ||
+            a >= 224 ||
+            (a === 169 && b === 254) ||
+            (a === 172 && b >= 16 && b <= 31) ||
+            (a === 192 && b === 168) ||
+            (a === 100 && b >= 64 && b <= 127)
+        );
     }
     if (isIP(value) === 6) {
-        return value === "::" || value === "::1" || value.startsWith("fc") ||
-            value.startsWith("fd") || value.startsWith("fe8") ||
-            value.startsWith("fe9") || value.startsWith("fea") ||
-            value.startsWith("feb") || value.startsWith("ff");
+        return (
+            value === "::" ||
+            value === "::1" ||
+            value.startsWith("fc") ||
+            value.startsWith("fd") ||
+            value.startsWith("fe8") ||
+            value.startsWith("fe9") ||
+            value.startsWith("fea") ||
+            value.startsWith("feb") ||
+            value.startsWith("ff")
+        );
     }
     return true;
 }
@@ -111,7 +121,8 @@ async function serveUpstream(
     const isPlaylist = contentType.toLowerCase().includes("mpegurl") || /\.m3u8(?:$|\?)/i.test(upstream.url || url);
     const candidate = isPlaylist ? await upstream.clone().text() : "";
     if (candidate.trimStart().startsWith("#EXTM3U")) {
-        const rewritten = await Promise.all(candidate.split(/\r?\n/).map(async (line) => {
+        const rewritten = await Promise.all(
+            candidate.split(/\r?\n/).map(async (line) => {
             const trimmed = line.trim();
             if (!trimmed) return line;
             if (trimmed.startsWith("#")) {
@@ -128,7 +139,8 @@ async function serveUpstream(
             }
             const absolute = new URL(trimmed, upstream.url || url).toString();
             return proxyUrl(request.nextUrl.origin, token, absolute, headers);
-        }));
+            })
+        );
         console.info("[vxparser] Proxied HLS manifest", { streamId, status: upstream.status });
         return new Response(rewritten.join("\n"), {
             status: 200,
@@ -178,7 +190,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
     const streamId = upstreamPath[3].replace(/\.m3u8$/i, "");
     console.info("[vxparser] Live-TV stream proxy request", { streamId });
     try {
-        const local = await fetch("http://127.0.0.1:8080/" + upstreamPath.map(encodeURIComponent).join("/"), {
+        const local = await fetch(`http://127.0.0.1:8080/${upstreamPath.map(encodeURIComponent).join("/")}`, {
             cache: "no-store",
             redirect: "manual",
             signal: AbortSignal.timeout(60000),
