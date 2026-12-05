@@ -54,7 +54,7 @@ def getLinks(action, params):
             self.assertIn('"user-agent": "MediaHubMX/2"', patched)
             self.assertIn('"clientVersion": "3.0.2"', patched)
             self.assertNotIn('"clientVersion": "3.1.21"', patched)
-            self.assertIn("response.text", patched)
+            self.assertIn('getattr(response, "text", "")', patched)
             compile(patched, str(path), "exec")
 
     def test_fails_closed_on_unrecognized_upstream_source(self):
