@@ -376,12 +376,13 @@ async def _audit_all_live_sources(batch_size=25):
                     current_url = link.split("|", 1)[0]
                     finished_channel = False
                     for depth in range(4):
+                        target_host = urlsplit(current_url).hostname or "unknown"
                         try:
                             code, payload, effective_url = await asyncio.to_thread(
                                 fetch_bytes, current_url, "bytes=0-8191", 8192
                             )
                         except requests.Timeout as exc:
-                            status_name, stage, detail = "errors", "manifest_timeout", type(exc).__name__
+                            status_name, stage, detail = "errors", "manifest_timeout", f"{type(exc).__name__} {target_host}"
                             finished_channel = True
                             break
                         if code not in (200, 206) or not payload.lstrip().startswith(b"#EXTM3U"):
@@ -404,12 +405,13 @@ async def _audit_all_live_sources(batch_size=25):
                             status_name, stage, detail = "segment_failed", "playlist", "master playlist nesting exceeds 3 levels"
                             finished_channel = True
                             break
+                        segment_host = urlsplit(next_url).hostname or "unknown"
                         try:
                             seg_code, chunk, _ = await asyncio.to_thread(
                                 fetch_bytes, next_url, "bytes=0-1023", 1024
                             )
                         except requests.Timeout as exc:
-                            status_name, stage, detail = "errors", "segment_timeout", type(exc).__name__
+                            status_name, stage, detail = "errors", "segment_timeout", f"{type(exc).__name__} {segment_host}"
                             finished_channel = True
                             break
                         if seg_code in (200, 206) and chunk:
