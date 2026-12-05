@@ -218,40 +218,31 @@ _live_audit = {"status": "idle", "total": 0, "checked": 0, "playable": 0,
                "errors": 0, "started_at": None, "finished_at": None}
 
 async def _audit_all_live_sources():
-    """Audit every HLS channel sequentially, following master playlists safely."""
+    """Resume a throttled audit from SQLite; persist each channel result before moving on."""
     from datetime import datetime, timezone
     import requests
     from urllib.parse import urljoin
 
-    _live_audit.update({
-        "status": "running",
-        "started_at": datetime.now(timezone.utc).isoformat(),
-        "finished_at": None,
-        "checked": 0,
-        "playable": 0,
-        "resolve_failed": 0,
-        "manifest_failed": 0,
-        "segment_failed": 0,
-        "errors": 0,
-        "failed_channels": [],
-    })
-
-    def remember_failure(channel_id, stage, detail):
-        # Keep diagnostics useful without retaining signed URLs or credentials.
-        item = {"channel_id": channel_id, "stage": stage, "detail": str(detail)[:180]}
-        if len(_live_audit["failed_channels"]) < 250:
-            _live_audit["failed_channels"].append(item)
-        print(
-            f"[STREAM-AUDIT] channel_id={channel_id} stage={stage} detail={str(detail)[:180]}",
-            flush=True,
-        )
+    def db_connect():
+        conn = sqlite3.connect(common.db1, timeout=10)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS vx_live_audit_results (
+                channel_id INTEGER PRIMARY KEY,
+                status TEXT NOT NULL,
+                stage TEXT,
+                detail TEXT,
+                checked_at TEXT NOT NULL
+            )
+        """)
+        conn.commit()
+        return conn
 
     def fetch_bytes(url, byte_range, limit):
         with requests.get(
             url,
             headers={"Range": byte_range, "User-Agent": "Mozilla/5.0"},
             stream=True,
-            timeout=(5, 15),
+            timeout=(3, 6),
         ) as response:
             if response.status_code not in (200, 206):
                 return response.status_code, b"", response.url
@@ -267,78 +258,113 @@ async def _audit_all_live_sources():
                     break
             return response.status_code, b"".join(chunks), response.url
 
+    def persist(conn, channel_id, status, stage=None, detail=None):
+        conn.execute(
+            "INSERT OR REPLACE INTO vx_live_audit_results "
+            "(channel_id,status,stage,detail,checked_at) VALUES (?,?,?,?,?)",
+            (channel_id, status, stage, str(detail or "")[:180],
+             datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+
+    connection = None
     try:
-        connection = sqlite3.connect(common.db1, timeout=10)
+        connection = db_connect()
         rows = connection.execute(
             "SELECT id FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id"
         ).fetchall()
-        connection.close()
-        _live_audit["total"] = len(rows)
-        print(f"[STREAM-AUDIT] started total={len(rows)} concurrency=1 delay=0.2s", flush=True)
+        done_rows = connection.execute(
+            "SELECT channel_id,status,stage,detail FROM vx_live_audit_results"
+        ).fetchall()
+        done = {row[0]: row[1:] for row in done_rows}
+        totals = {"playable": 0, "resolve_failed": 0, "manifest_failed": 0,
+                  "segment_failed": 0, "errors": 0}
+        for _, (status, _, _) in done.items():
+            if status in totals:
+                totals[status] += 1
+        _live_audit.update({
+            "status": "running",
+            "started_at": _live_audit.get("started_at") or datetime.now(timezone.utc).isoformat(),
+            "finished_at": None,
+            "total": len(rows),
+            "checked": len(done),
+            **totals,
+            "failed_channels": [
+                {"channel_id": cid, "stage": stage, "detail": detail}
+                for cid, (status, stage, detail) in done.items()
+                if status != "playable"
+            ][:250],
+        })
+        print(
+            f"[STREAM-AUDIT] resumed checked={len(done)}/{len(rows)} "
+            f"remaining={len(rows)-len(done)} concurrency=1",
+            flush=True,
+        )
 
         for (channel_id,) in rows:
+            if channel_id in done:
+                continue
+            status_name, stage, detail = "errors", "request", "unknown"
             try:
+                # Resolver is local and quick; keep its SQLite access on the event-loop thread.
                 link = await api.live("debridui", "pass", str(channel_id), "m3u8")
                 parts = urlsplit(link or "")
                 if not link or parts.scheme not in ("http", "https"):
-                    _live_audit["resolve_failed"] += 1
-                    remember_failure(channel_id, "resolve", "empty or non-HTTP(S) result")
+                    status_name, stage, detail = "resolve_failed", "resolve", "empty or non-HTTP(S) result"
                 else:
                     current_url = link.split("|", 1)[0]
-                    manifest_ok = False
-                    media_ok = False
-                    # Master playlists contain another playlist URI, not a media segment.
-                    # Follow up to three playlist levels, then require a real media response.
+                    finished_channel = False
                     for depth in range(4):
-                        status, payload, effective_url = fetch_bytes(
-                            current_url, "bytes=0-8191", 8192
+                        code, payload, effective_url = await asyncio.to_thread(
+                            fetch_bytes, current_url, "bytes=0-8191", 8192
                         )
-                        if status not in (200, 206) or not payload.lstrip().startswith(b"#EXTM3U"):
-                            _live_audit["manifest_failed"] += 1
-                            remember_failure(channel_id, "manifest", f"HTTP {status}; not a valid HLS manifest")
+                        if code not in (200, 206) or not payload.lstrip().startswith(b"#EXTM3U"):
+                            status_name, stage, detail = "manifest_failed", "manifest", f"HTTP {code}; invalid HLS manifest"
+                            finished_channel = True
                             break
-                        manifest_ok = True
                         lines = [line.strip() for line in payload.decode("utf-8", "replace").splitlines()
                                  if line.strip()]
                         uri = next((line for line in lines if not line.startswith("#")), None)
                         if not uri:
-                            _live_audit["segment_failed"] += 1
-                            remember_failure(channel_id, "playlist", "no media or child-playlist URI")
+                            status_name, stage, detail = "segment_failed", "playlist", "no media or child-playlist URI"
+                            finished_channel = True
                             break
                         next_url = urljoin(effective_url, uri)
                         is_master = any(line.startswith("#EXT-X-STREAM-INF") for line in lines)
                         if is_master and depth < 3:
                             current_url = next_url
                             continue
-                        # For media playlists, first URI is a media segment. For a
-                        # nested master at the depth limit, do not mislabel a playlist as playable.
                         if is_master:
-                            _live_audit["segment_failed"] += 1
-                            remember_failure(channel_id, "playlist", "master playlist nesting exceeds 3 levels")
+                            status_name, stage, detail = "segment_failed", "playlist", "master playlist nesting exceeds 3 levels"
+                            finished_channel = True
                             break
-                        seg_status, chunk, _ = fetch_bytes(next_url, "bytes=0-1023", 1024)
-                        if seg_status in (200, 206) and chunk:
-                            media_ok = True
-                            _live_audit["playable"] += 1
+                        seg_code, chunk, _ = await asyncio.to_thread(
+                            fetch_bytes, next_url, "bytes=0-1023", 1024
+                        )
+                        if seg_code in (200, 206) and chunk:
+                            status_name, stage, detail = "playable", None, None
                         else:
-                            _live_audit["segment_failed"] += 1
-                            remember_failure(channel_id, "segment", f"HTTP {seg_status}; empty media response")
+                            status_name, stage, detail = "segment_failed", "segment", f"HTTP {seg_code}; empty media response"
+                        finished_channel = True
                         break
-                    # Defensive classification if a future branch exits without a result.
-                    if not manifest_ok and _live_audit["manifest_failed"] == 0:
-                        _live_audit["manifest_failed"] += 1
-                    elif manifest_ok and not media_ok:
-                        pass
+                    if not finished_channel:
+                        status_name, stage, detail = "segment_failed", "playlist", "playlist traversal did not reach media"
             except requests.RequestException as exc:
-                _live_audit["errors"] += 1
-                remember_failure(channel_id, "request", type(exc).__name__)
+                status_name, stage, detail = "errors", "request", type(exc).__name__
             except Exception as exc:
-                _live_audit["errors"] += 1
-                remember_failure(channel_id, "exception", f"{type(exc).__name__}: {exc}")
-            finally:
-                _live_audit["checked"] += 1
+                status_name, stage, detail = "errors", "exception", f"{type(exc).__name__}: {exc}"
 
-            if _live_audit["checked"] % 100 == 0 or _live_audit["checked"] == _live_audit["total"]:
+            persist(connection, channel_id, status_name, stage, detail)
+            done[channel_id] = (status_name, stage, str(detail or "")[:180])
+            _live_audit["checked"] += 1
+            _live_audit[status_name] += 1
+            if status_name != "playable":
+                item = {"channel_id": channel_id, "stage": stage, "detail": str(detail)[:180]}
+                if len(_live_audit["failed_channels"]) < 250:
+                    _live_audit["failed_channels"].append(item)
+                print(f"[STREAM-AUDIT] channel_id={channel_id} stage={stage} detail={detail}", flush=True)
+
+            if _live_audit["checked"] % 25 == 0 or _live_audit["checked"] == _live_audit["total"]:
                 print(
                     f"[STREAM-AUDIT] progress checked={_live_audit['checked']}/{_live_audit['total']} "
                     f"playable={_live_audit['playable']} resolve_failed={_live_audit['resolve_failed']} "
@@ -353,6 +379,8 @@ async def _audit_all_live_sources():
         _live_audit["status"] = "failed"
         print(f"[STREAM-AUDIT] failed error={type(exc).__name__}: {exc}", flush=True)
     finally:
+        if connection is not None:
+            connection.close()
         _live_audit["finished_at"] = datetime.now(timezone.utc).isoformat()
         print(
             f"[STREAM-AUDIT] finished status={_live_audit['status']} "
@@ -404,6 +432,9 @@ async def _restore_empty_channel_catalog():
         return
     if count:
         print(f"[vxparser] Live channel catalog already contains {count} HLS channels", flush=True)
+        # Resume any incomplete audit after a free-instance sleep/restart.
+        task = asyncio.create_task(_audit_all_live_sources(), name="vxparser-resumed-live-audit")
+        print("[STREAM-AUDIT] startup resume scheduled", flush=True)
         return
     if not _refresh_lock.acquire(blocking=False):
         print("[vxparser] Initial channel catalog refresh skipped: another refresh is active", flush=True)
