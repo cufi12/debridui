@@ -24,7 +24,7 @@ function isPrivateHost(hostname: string) {
     );
 }
 
-export async function GET(_request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+export async function GET(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
     const { path } = await context.params;
     const [token, ...upstreamPath] = path;
     if (!token || !verifyVxParserToken(token) || !upstreamPath.length) {
@@ -74,8 +74,20 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
                 streamId,
                 status: upstream.status,
                 targetHost: target.hostname,
+                via: "debridui-hls-proxy",
             });
-            return NextResponse.redirect(target, 302);
+
+            // Do not send the player straight to the provider. That loses the
+            // headers needed by some Vavoo/CDN streams and leaves relative HLS
+            // segment URLs outside DebridUI's playlist rewriter.
+            const providerHeaders = {
+                "User-Agent": "okhttp/4.11.0",
+                Referer: "https://vavoo.to/",
+            };
+            const proxyUrl = new URL("/api/iptv/stream", request.nextUrl.origin);
+            proxyUrl.searchParams.set("url", target.toString());
+            proxyUrl.searchParams.set("headers", JSON.stringify(providerHeaders));
+            return NextResponse.redirect(proxyUrl, 302);
         }
 
         console.info("[vxparser] Live-TV stream proxy response", { streamId, status: upstream.status });
