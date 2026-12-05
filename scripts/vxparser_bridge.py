@@ -303,8 +303,36 @@ async def _audit_all_live_sources(batch_size=25):
     connection = None
     try:
         connection = db_connect()
+        # Audit the complete live playlist, but put German and Albanian
+        # channel groups first so the requested regions are verified sooner.
+        priority_predicate = """
+            LOWER(COALESCE(grp, '')) LIKE '%german%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%deutsch%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%germany%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%austria%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%swiss%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%schweiz%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%österreich%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%alban%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%shqip%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%kosov%'
+            OR LOWER(COALESCE(country, '')) IN
+                ('de', 'deu', 'ger', 'germany', 'deutschland',
+                 'at', 'aut', 'austria', 'österreich',
+                 'ch', 'che', 'switzerland', 'schweiz',
+                 'al', 'alb', 'albania', 'albanien',
+                 'xk', 'kosovo', 'kosova')
+            OR LOWER(COALESCE(name, '')) LIKE '%shqip%'
+            OR LOWER(COALESCE(name, '')) LIKE '%alban%'
+            OR LOWER(COALESCE(name, '')) LIKE '%kosov%'
+        """
+        priority_count = connection.execute(
+            "SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != '' "
+            "AND (" + priority_predicate + ")"
+        ).fetchone()[0]
         rows = connection.execute(
-            "SELECT id FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id"
+            "SELECT id FROM channel WHERE hls IS NOT NULL AND hls != '' "
+            "ORDER BY CASE WHEN (" + priority_predicate + ") THEN 0 ELSE 1 END, id"
         ).fetchall()
         done_rows = connection.execute(
             "SELECT channel_id,status,stage,detail,attempts FROM vx_live_audit_results"
@@ -346,7 +374,8 @@ async def _audit_all_live_sources(batch_size=25):
         })
         print(
             f"[STREAM-AUDIT] resumed checked={len(done)}/{len(rows)} "
-            f"remaining={len(rows)-len(done)} hls_fetch_concurrency=3 resolver=serial timeout=5s retry_limit=2",
+            f"remaining={len(rows)-len(done)} german_albanian_priority={priority_count} "
+            f"hls_fetch_concurrency=3 resolver=serial timeout=5s retry_limit=2",
             flush=True,
         )
 
