@@ -8,7 +8,7 @@ import threading
 import time
 import sqlite3
 import os
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qsl
 import api
 
 PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
@@ -259,12 +259,30 @@ async def _audit_all_live_sources(batch_size=25):
         conn.commit()
         return conn
 
-    def fetch_bytes(url, byte_range, limit):
+    def split_stream_url(value, inherited_headers=None):
+        parts = str(value or "").split("|", 1)
+        target_url = parts[0]
+        request_headers = dict(inherited_headers or {})
+        if len(parts) == 2:
+            for key, val in parse_qsl(parts[1].replace("|", "&"), keep_blank_values=True):
+                normalized = key.strip().lower()
+                if normalized == "user-agent" and val:
+                    request_headers["User-Agent"] = val
+                elif normalized == "referer" and val:
+                    request_headers["Referer"] = val
+                elif normalized == "origin" and val:
+                    request_headers["Origin"] = val
+        return target_url, request_headers
+
+    def fetch_bytes(url, byte_range, limit, request_headers=None):
+        headers = {"Range": byte_range, "User-Agent": "Mozilla/5.0"}
+        if request_headers:
+            headers.update(request_headers)
         with requests.get(
             url,
-            headers={"Range": byte_range, "User-Agent": "Mozilla/5.0"},
+            headers=headers,
             stream=True,
-            timeout=(3, 5),
+            timeout=(4, 12),
         ) as response:
             if response.status_code not in (200, 206):
                 return response.status_code, b"", response.url
@@ -355,9 +373,11 @@ async def _audit_all_live_sources(batch_size=25):
         for _, (status, _, _, _) in done.items():
             if status in totals:
                 totals[status] += 1
+        # Retry non-playable results up to two additional times. This helps
+        # distinguish transient CDN failures from consistently unavailable sources.
         retryable = {
             cid for cid, (status, stage, detail, attempts) in done.items()
-            if status != "playable" and attempts < 2
+            if status != "playable" and attempts < 3
         }
         _live_audit.update({
             "status": "running",
@@ -375,7 +395,7 @@ async def _audit_all_live_sources(batch_size=25):
         print(
             f"[STREAM-AUDIT] resumed checked={len(done)}/{len(rows)} "
             f"remaining={len(rows)-len(done)} german_albanian_priority={priority_count} "
-            f"hls_fetch_concurrency=3 resolver=serial timeout=5s retry_limit=2",
+            f"hls_fetch_concurrency=3 resolver=serial timeout=12s retry_limit=3",
             flush=True,
         )
 
@@ -432,13 +452,13 @@ async def _audit_all_live_sources(batch_size=25):
                 elif not link or parts.scheme not in ("http", "https"):
                     status_name, stage, detail = "resolve_failed", "resolve", "empty or non-HTTP(S) result"
                 else:
-                    current_url = link.split("|", 1)[0]
+                    current_url, current_headers = split_stream_url(link)
                     finished_channel = False
                     for depth in range(4):
                         target_host = urlsplit(current_url).hostname or "unknown"
                         try:
                             code, payload, effective_url = await asyncio.to_thread(
-                                fetch_bytes, current_url, "bytes=0-8191", 8192
+                                fetch_bytes, current_url, "bytes=0-8191", 8192, current_headers
                             )
                         except requests.Timeout as exc:
                             status_name, stage, detail = "errors", "manifest_timeout", f"{type(exc).__name__} {target_host}"
@@ -457,9 +477,11 @@ async def _audit_all_live_sources(batch_size=25):
                             finished_channel = True
                             break
                         next_url = urljoin(effective_url, uri)
+                        next_url, next_headers = split_stream_url(next_url, current_headers)
                         is_master = any(line.startswith("#EXT-X-STREAM-INF") for line in lines)
                         if is_master and depth < 3:
                             current_url = next_url
+                            current_headers = next_headers
                             continue
                         if is_master:
                             status_name, stage, detail = "segment_failed", "playlist", "master playlist nesting exceeds 3 levels"
@@ -468,7 +490,7 @@ async def _audit_all_live_sources(batch_size=25):
                         segment_host = urlsplit(next_url).hostname or "unknown"
                         try:
                             seg_code, chunk, _ = await asyncio.to_thread(
-                                fetch_bytes, next_url, "bytes=0-1023", 1024
+                                fetch_bytes, next_url, "bytes=0-1023", 1024, next_headers
                             )
                         except requests.Timeout as exc:
                             status_name, stage, detail = "errors", "segment_timeout", f"{type(exc).__name__} {segment_host}"
@@ -546,7 +568,7 @@ async def _audit_all_live_sources(batch_size=25):
         pending = {
             channel_id for (channel_id,) in rows
             if channel_id not in done or (
-                done[channel_id][0] != "playable" and done[channel_id][3] < 2
+                done[channel_id][0] != "playable" and done[channel_id][3] < 3
             )
         }
         remaining = len(pending)
