@@ -8,6 +8,8 @@ from vxparser_compat import patch_vavoo_catalog
 class PatchVavooCatalogTests(unittest.TestCase):
     def test_patches_catalog_iteration_with_retry_and_validation(self):
         source = '''import requests, time, json
+def getAuthSignature(vec):
+    req = requests.post('https://www.vavoo.tv/api/box/ping2', data=vec).json()
 def sky_dbfill():
     def _getchannels(group, filter, cursor=0):
         r = requests.post("https://vavoo.to/mediahubmx-catalog.json", data=json.dumps(_data), headers=_headers).json()
