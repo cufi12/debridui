@@ -12,6 +12,108 @@ def patch_vavoo_resolver(vavoo_file: Path) -> None:
     version 3.1.21. requests calculates Content-Length from the actual JSON.
     """
     source = vavoo_file.read_text(encoding="utf-8")
+
+    # Replace the obsolete desktop signature handshake with the current Android app ping.
+    signature_marker = "def getWatchedSig():"
+    signature_start = source.find(signature_marker)
+    signature_end = source.find("\\ndef callApi(", signature_start)
+    if signature_start < 0 or signature_end < 0:
+        raise RuntimeError("Unsupported VXParser vavoo.py: watched-signature block not found")
+    signature_replacement = '''def getWatchedSig():
+    key = com.get_setting("wsignkey")
+    if key:
+        try:
+            public_ip = com.get_public_ip()
+            now = int(time.time() * 1000)
+            cached = json.loads(json.loads(base64.b64decode(key.encode("utf-8")).decode("utf-8"))["data"])
+            key_ip = cached.get("ips", [None])[0]
+            key_ok = cached.get("app", {}).get("ok")
+            valid = int(cached.get("validUntil", 0))
+            if public_ip == key_ip and key_ok is True and valid > now:
+                return key
+        except Exception:
+            pass
+
+    current_time = int(time.time() * 1000)
+    app_version = "3.1.21"
+    unique_id = os.urandom(8).hex()
+    headers = {
+        "user-agent": "okhttp/4.11.0",
+        "accept": "application/json",
+        "content-type": "application/json; charset=utf-8",
+        "accept-encoding": "gzip",
+    }
+    payload = {
+        "token": "",
+        "reason": "app-blur",
+        "locale": "de",
+        "theme": "dark",
+        "metadata": {
+            "device": {
+                "type": "Handset",
+                "brand": "google",
+                "model": "Pixel",
+                "name": "sdk_gphone64_arm64",
+                "uniqueId": unique_id,
+            },
+            "os": {
+                "name": "android",
+                "version": "13",
+                "abis": ["arm64-v8a", "armeabi-v7a", "armeabi"],
+                "host": "android",
+            },
+            "app": {"platform": "android", "version": app_version},
+            "version": {
+                "package": "tv.vavoo.app",
+                "binary": app_version,
+                "js": app_version,
+            },
+        },
+        "appFocusTime": 0,
+        "playerActive": False,
+        "playDuration": 0,
+        "devMode": False,
+        "hasAddon": True,
+        "castConnected": False,
+        "package": "tv.vavoo.app",
+        "version": app_version,
+        "process": "app",
+        "firstAppStart": current_time,
+        "lastAppStart": current_time,
+        "ipLocation": "",
+        "adblockEnabled": True,
+        "proxy": {
+            "supported": ["ss", "openvpn"],
+            "engine": "ss",
+            "ssVersion": 1,
+            "enabled": True,
+            "autoServer": True,
+            "id": "de-fra",
+        },
+        "iap": {"supported": False},
+    }
+    try:
+        response = requests.post(
+            "https://www.vavoo.tv/api/app/ping",
+            json=payload,
+            headers=headers,
+            timeout=(5, 15),
+        )
+        response.raise_for_status()
+        result = response.json()
+        signature = result.get("addonSig") if isinstance(result, dict) else None
+        if isinstance(signature, str) and signature:
+            com.set_setting("wsignkey", signature)
+            return signature
+        Logger(1, "[VAVOO] Android signature endpoint returned no addonSig")
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        Logger(1, "[VAVOO] Android signature request failed (%s)" % type(exc).__name__)
+    return None
+
+'''
+    if "https://www.vavoo.tv/api/app/ping" not in source:
+        source = source[:signature_start] + signature_replacement + source[signature_end + 1 :]
+
     start = source.find("def resolve_link(link):")
     end = source.find("\ndef getLinks(", start)
     if start < 0 or end < 0:
