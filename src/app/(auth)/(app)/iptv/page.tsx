@@ -172,11 +172,7 @@ export default function IPTVPage() {
             .then(([idbCache, localCache]) => {
                 const cached = idbCache?.url === savedUrl ? idbCache : localCache;
                 // VXParser proxy-capability URLs remain valid for one year. Reuse the parsed list on page visits.
-                if (
-                    cached?.url === savedUrl &&
-                    Array.isArray(cached.channels) &&
-                    cached.channels.length
-                ) {
+                if (cached?.url === savedUrl && Array.isArray(cached.channels) && cached.channels.length) {
                     if (!cancelled) setChannels(cached.channels);
                     return null;
                 }
