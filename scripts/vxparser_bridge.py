@@ -7,6 +7,7 @@ import services
 import threading
 import time
 import sqlite3
+import os
 from urllib.parse import urlsplit
 import api
 
@@ -288,6 +289,16 @@ async def _audit_all_live_sources(batch_size=25):
         )
         conn.commit()
 
+    def remote_audit_request(method, payload=None):
+        secret = os.environ.get("VXPARSER_REFRESH_SECRET")
+        if not secret:
+            return None
+        endpoint = "http://127.0.0.1:3000/api/iptv/vxparser/audit/results"
+        headers = {"Authorization": f"Bearer {secret}"}
+        response = requests.request(method, endpoint, headers=headers, json=payload, timeout=(3, 15))
+        response.raise_for_status()
+        return response.json()
+
     connection = None
     try:
         connection = db_connect()
@@ -298,6 +309,18 @@ async def _audit_all_live_sources(batch_size=25):
             "SELECT channel_id,status,stage,detail,attempts FROM vx_live_audit_results"
         ).fetchall()
         done = {row[0]: row[1:] for row in done_rows}
+        remote_results = []
+        try:
+            remote_payload = await asyncio.to_thread(remote_audit_request, "GET")
+            remote_results = remote_payload.get("results", []) if isinstance(remote_payload, dict) else []
+            for item in remote_results:
+                cid = int(item["channel_id"])
+                remote_row = (item["status"], item.get("stage"), item.get("detail"), int(item.get("attempts", 1)))
+                done[cid] = remote_row
+                persist(connection, cid, *remote_row[:3], attempts=remote_row[3])
+            print(f"[STREAM-AUDIT] durable store loaded rows={len(remote_results)}", flush=True)
+        except Exception as remote_error:
+            print(f"[STREAM-AUDIT] durable store read unavailable error={type(remote_error).__name__}", flush=True)
         totals = {"playable": 0, "resolve_failed": 0, "manifest_failed": 0,
                   "segment_failed": 0, "errors": 0}
         for _, (status, _, _, _) in done.items():
@@ -327,6 +350,7 @@ async def _audit_all_live_sources(batch_size=25):
         )
 
         processed_this_batch = 0
+        batch_results = []
         for (channel_id,) in rows:
             previous = done.get(channel_id)
             if previous is not None and channel_id not in retryable:
@@ -400,7 +424,14 @@ async def _audit_all_live_sources(batch_size=25):
             except Exception as exc:
                 status_name, stage, detail = "errors", "exception", f"{type(exc).__name__}: {exc}"
 
+            # Keep diagnostics free of upstream URLs or arbitrary exception text.
+            if status_name == "errors" and stage in ("request", "exception"):
+                detail = type(detail).__name__ if not isinstance(detail, str) else str(detail).split(":", 1)[0]
             persist(connection, channel_id, status_name, stage, detail, attempt)
+            batch_results.append({
+                "channel_id": int(channel_id), "status": status_name,
+                "stage": stage, "detail": str(detail or "")[:120], "attempts": attempt,
+            })
             processed_this_batch += 1
             if previous and previous[0] in totals:
                 _live_audit[previous[0]] = max(0, _live_audit[previous[0]] - 1)
@@ -423,6 +454,15 @@ async def _audit_all_live_sources(batch_size=25):
                     flush=True,
                 )
             await asyncio.sleep(0.2)
+
+        if batch_results:
+            try:
+                saved = await asyncio.to_thread(
+                    remote_audit_request, "POST", {"results": batch_results}
+                )
+                print(f"[STREAM-AUDIT] durable store saved={saved.get('saved', 0)}", flush=True)
+            except Exception as remote_error:
+                print(f"[STREAM-AUDIT] durable store write unavailable error={type(remote_error).__name__}", flush=True)
 
         pending = {
             channel_id for (channel_id,) in rows
