@@ -53,6 +53,8 @@ def getLinks(action, params):
             self.assertIn("upstream-lokke-signature", patched)
             self.assertIn('"user-agent": "MediaHubMX/2"', patched)
             self.assertIn('"clientVersion": "3.0.2"', patched)
+            self.assertIn('https://vavoo.to/vto-cluster/mediahubmx-resolve.json', patched)
+            self.assertNotIn('https://vavoo.to/mediahubmx-resolve.json', patched)
             self.assertNotIn('"clientVersion": "3.1.21"', patched)
             self.assertIn('getattr(response, "text", "")', patched)
             compile(patched, str(path), "exec")
