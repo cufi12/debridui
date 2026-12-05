@@ -87,7 +87,26 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
             const proxyUrl = new URL("/api/iptv/stream", request.nextUrl.origin);
             proxyUrl.searchParams.set("url", target.toString());
             proxyUrl.searchParams.set("headers", JSON.stringify(providerHeaders));
-            return NextResponse.redirect(proxyUrl, 302);
+            // Resolve the provider playlist server-side instead of returning another
+            // HTTP redirect to the IPTV player. Some Android players reject or mishandle
+            // this second API hop, which surfaces as an unreadable media-file error.
+            const proxied = await fetch(proxyUrl, {
+                cache: "no-store",
+                redirect: "manual",
+                signal: AbortSignal.timeout(60000),
+            });
+            console.info("[vxparser] Live-TV HLS proxy result", {
+                streamId,
+                status: proxied.status,
+                contentType: proxied.headers.get("content-type") || "unknown",
+            });
+            const responseHeaders = new Headers({
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            });
+            const proxiedContentType = proxied.headers.get("content-type");
+            if (proxiedContentType) responseHeaders.set("Content-Type", proxiedContentType);
+            return new Response(proxied.body, { status: proxied.status, headers: responseHeaders });
         }
 
         console.info("[vxparser] Live-TV stream proxy response", { streamId, status: upstream.status });
