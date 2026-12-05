@@ -30,9 +30,11 @@ jobs:
         env:
           VXPARSER_REFRESH_URL: ${{ secrets.VXPARSER_REFRESH_URL }}
           VXPARSER_REFRESH_SECRET: ${{ secrets.VXPARSER_REFRESH_SECRET }}
+        shell: bash
         run: |
           audit_url="${VXPARSER_REFRESH_URL%/refresh}/audit"
-          for batch in $(seq 1 110); do
+          deadline=$((SECONDS + 340 * 60))
+          while (( SECONDS < deadline )); do
             start_response="$(curl --fail-with-body --silent --show-error \
               --connect-timeout 10 --max-time 20 \
               -X POST "$audit_url" \
@@ -40,9 +42,9 @@ jobs:
               -H "Content-Type: application/json" \
               -H "Cache-Control: no-store" \
               --data '{"batchSize":25}')"
-            echo "Batch request $batch: $(printf '%s' "$start_response" | jq -r '.status // "unknown"')"
+            echo "Batch request: $(printf '%s' "$start_response" | jq -r '.status // "unknown"')"
 
-            for attempt in $(seq 1 30); do
+            while (( SECONDS < deadline )); do
               status_response="$(curl --fail-with-body --silent --show-error \
                 --connect-timeout 10 --max-time 20 \
                 "$audit_url" \
