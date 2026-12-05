@@ -329,7 +329,7 @@ async def _audit_all_live_sources(batch_size=25):
                 totals[status] += 1
         retryable = {
             cid for cid, (status, stage, detail, attempts) in done.items()
-            if status == "errors" and attempts < 3
+            if status != "playable" and attempts < 3
         }
         _live_audit.update({
             "status": "running",
@@ -386,7 +386,8 @@ async def _audit_all_live_sources(batch_size=25):
                             finished_channel = True
                             break
                         if code not in (200, 206) or not payload.lstrip().startswith(b"#EXTM3U"):
-                            status_name, stage, detail = "manifest_failed", "manifest", f"HTTP {code}; invalid HLS manifest"
+                            manifest_host = urlsplit(effective_url).hostname or target_host
+                            status_name, stage, detail = "manifest_failed", "manifest", f"HTTP {code} {manifest_host}; invalid HLS manifest"
                             finished_channel = True
                             break
                         lines = [line.strip() for line in payload.decode("utf-8", "replace").splitlines()
@@ -438,6 +439,10 @@ async def _audit_all_live_sources(batch_size=25):
             processed_this_batch += 1
             if previous and previous[0] in totals:
                 _live_audit[previous[0]] = max(0, _live_audit[previous[0]] - 1)
+            _live_audit["failed_channels"] = [
+                item for item in _live_audit["failed_channels"]
+                if item.get("channel_id") != channel_id
+            ]
             done[channel_id] = (status_name, stage, str(detail or "")[:180], attempt)
             if previous is None:
                 _live_audit["checked"] += 1
@@ -456,7 +461,7 @@ async def _audit_all_live_sources(batch_size=25):
                     f"segment_failed={_live_audit['segment_failed']} errors={_live_audit['errors']}",
                     flush=True,
                 )
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.5)
 
         if batch_results:
             try:
@@ -470,7 +475,7 @@ async def _audit_all_live_sources(batch_size=25):
         pending = {
             channel_id for (channel_id,) in rows
             if channel_id not in done or (
-                done[channel_id][0] == "errors" and done[channel_id][3] < 3
+                done[channel_id][0] != "playable" and done[channel_id][3] < 3
             )
         }
         remaining = len(pending)
