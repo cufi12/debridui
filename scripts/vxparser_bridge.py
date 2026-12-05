@@ -218,13 +218,55 @@ _live_audit = {"status": "idle", "total": 0, "checked": 0, "playable": 0,
                "errors": 0, "started_at": None, "finished_at": None}
 
 async def _audit_all_live_sources():
+    """Audit every HLS channel sequentially, following master playlists safely."""
     from datetime import datetime, timezone
     import requests
     from urllib.parse import urljoin
-    _live_audit.update({"status": "running", "started_at": datetime.now(timezone.utc).isoformat(),
-                        "finished_at": None, "checked": 0, "playable": 0,
-                        "resolve_failed": 0, "manifest_failed": 0,
-                        "segment_failed": 0, "errors": 0})
+
+    _live_audit.update({
+        "status": "running",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "finished_at": None,
+        "checked": 0,
+        "playable": 0,
+        "resolve_failed": 0,
+        "manifest_failed": 0,
+        "segment_failed": 0,
+        "errors": 0,
+        "failed_channels": [],
+    })
+
+    def remember_failure(channel_id, stage, detail):
+        # Keep diagnostics useful without retaining signed URLs or credentials.
+        item = {"channel_id": channel_id, "stage": stage, "detail": str(detail)[:180]}
+        if len(_live_audit["failed_channels"]) < 250:
+            _live_audit["failed_channels"].append(item)
+        print(
+            f"[STREAM-AUDIT] channel_id={channel_id} stage={stage} detail={str(detail)[:180]}",
+            flush=True,
+        )
+
+    def fetch_bytes(url, byte_range, limit):
+        with requests.get(
+            url,
+            headers={"Range": byte_range, "User-Agent": "Mozilla/5.0"},
+            stream=True,
+            timeout=(5, 15),
+        ) as response:
+            if response.status_code not in (200, 206):
+                return response.status_code, b"", response.url
+            chunks = []
+            size = 0
+            for chunk in response.iter_content(chunk_size=min(4096, limit)):
+                if not chunk:
+                    continue
+                remaining = limit - size
+                chunks.append(chunk[:remaining])
+                size += min(len(chunk), remaining)
+                if size >= limit:
+                    break
+            return response.status_code, b"".join(chunks), response.url
+
     try:
         connection = sqlite3.connect(common.db1, timeout=10)
         rows = connection.execute(
@@ -233,45 +275,69 @@ async def _audit_all_live_sources():
         connection.close()
         _live_audit["total"] = len(rows)
         print(f"[STREAM-AUDIT] started total={len(rows)} concurrency=1 delay=0.2s", flush=True)
+
         for (channel_id,) in rows:
             try:
                 link = await api.live("debridui", "pass", str(channel_id), "m3u8")
                 parts = urlsplit(link or "")
                 if not link or parts.scheme not in ("http", "https"):
                     _live_audit["resolve_failed"] += 1
+                    remember_failure(channel_id, "resolve", "empty or non-HTTP(S) result")
                 else:
-                    probe_url = link.split("|", 1)[0]
-                    with requests.get(
-                        probe_url,
-                        headers={"Range": "bytes=0-8191", "User-Agent": "Mozilla/5.0"},
-                        stream=True, timeout=(5, 15),
-                    ) as response:
-                        manifest = response.content[:8192]
-                        if response.status_code not in (200, 206) or not manifest.lstrip().startswith(b"#EXTM3U"):
+                    current_url = link.split("|", 1)[0]
+                    manifest_ok = False
+                    media_ok = False
+                    # Master playlists contain another playlist URI, not a media segment.
+                    # Follow up to three playlist levels, then require a real media response.
+                    for depth in range(4):
+                        status, payload, effective_url = fetch_bytes(
+                            current_url, "bytes=0-8191", 8192
+                        )
+                        if status not in (200, 206) or not payload.lstrip().startswith(b"#EXTM3U"):
                             _live_audit["manifest_failed"] += 1
+                            remember_failure(channel_id, "manifest", f"HTTP {status}; not a valid HLS manifest")
+                            break
+                        manifest_ok = True
+                        lines = [line.strip() for line in payload.decode("utf-8", "replace").splitlines()
+                                 if line.strip()]
+                        uri = next((line for line in lines if not line.startswith("#")), None)
+                        if not uri:
+                            _live_audit["segment_failed"] += 1
+                            remember_failure(channel_id, "playlist", "no media or child-playlist URI")
+                            break
+                        next_url = urljoin(effective_url, uri)
+                        is_master = any(line.startswith("#EXT-X-STREAM-INF") for line in lines)
+                        if is_master and depth < 3:
+                            current_url = next_url
+                            continue
+                        # For media playlists, first URI is a media segment. For a
+                        # nested master at the depth limit, do not mislabel a playlist as playable.
+                        if is_master:
+                            _live_audit["segment_failed"] += 1
+                            remember_failure(channel_id, "playlist", "master playlist nesting exceeds 3 levels")
+                            break
+                        seg_status, chunk, _ = fetch_bytes(next_url, "bytes=0-1023", 1024)
+                        if seg_status in (200, 206) and chunk:
+                            media_ok = True
+                            _live_audit["playable"] += 1
                         else:
-                            segment_ref = next(
-                                (line.strip() for line in manifest.decode("utf-8", "replace").splitlines()
-                                 if line.strip() and not line.lstrip().startswith("#")), None
-                            )
-                            if not segment_ref:
-                                _live_audit["segment_failed"] += 1
-                            else:
-                                segment_url = urljoin(response.url, segment_ref)
-                                with requests.get(
-                                    segment_url,
-                                    headers={"Range": "bytes=0-1023", "User-Agent": "Mozilla/5.0"},
-                                    stream=True, timeout=(5, 15),
-                                ) as segment:
-                                    chunk = next(segment.iter_content(chunk_size=1024), b"")
-                                    if segment.status_code in (200, 206) and chunk:
-                                        _live_audit["playable"] += 1
-                                    else:
-                                        _live_audit["segment_failed"] += 1
-            except Exception:
+                            _live_audit["segment_failed"] += 1
+                            remember_failure(channel_id, "segment", f"HTTP {seg_status}; empty media response")
+                        break
+                    # Defensive classification if a future branch exits without a result.
+                    if not manifest_ok and _live_audit["manifest_failed"] == 0:
+                        _live_audit["manifest_failed"] += 1
+                    elif manifest_ok and not media_ok:
+                        pass
+            except requests.RequestException as exc:
                 _live_audit["errors"] += 1
+                remember_failure(channel_id, "request", type(exc).__name__)
+            except Exception as exc:
+                _live_audit["errors"] += 1
+                remember_failure(channel_id, "exception", f"{type(exc).__name__}: {exc}")
             finally:
                 _live_audit["checked"] += 1
+
             if _live_audit["checked"] % 100 == 0 or _live_audit["checked"] == _live_audit["total"]:
                 print(
                     f"[STREAM-AUDIT] progress checked={_live_audit['checked']}/{_live_audit['total']} "
@@ -281,6 +347,7 @@ async def _audit_all_live_sources():
                     flush=True,
                 )
             await asyncio.sleep(0.2)
+
         _live_audit["status"] = "completed"
     except Exception as exc:
         _live_audit["status"] = "failed"
