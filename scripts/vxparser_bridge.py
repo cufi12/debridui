@@ -11,6 +11,28 @@ import os
 from urllib.parse import urlsplit, parse_qsl
 import api
 
+# Live-TV is withheld until the initial DB fill and playlist generation both finish.
+_catalog_ready = False
+
+
+@app.middleware("http")
+async def _require_ready_live_catalog(request, call_next):
+    path = request.url.path
+    action = request.query_params.get("action", "").lower()
+    is_live_stream = path.startswith("/live/")
+    is_live_listing = path.endswith("/player_api.php") and action in {
+        "get_live_streams", "get_live_categories"
+    }
+    if (is_live_stream or is_live_listing) and not _catalog_ready:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Live-TV-Katalog wird noch geladen. Bitte in wenigen Sekunden erneut versuchen."},
+            headers={"Retry-After": "10", "Cache-Control": "no-store"},
+        )
+    return await call_next(request)
+
+
 # Diagnose exact live-ID failures without recording credentials or source URLs.
 @app.middleware("http")
 async def _diagnose_live_id_request(request, call_next):
@@ -77,6 +99,9 @@ async def _wait_for_process(process, label, deadline):
 
 async def _run_refresh_pipeline(run_id):
     """Run channel DB fill, then playlist generation, never concurrently."""
+    global _catalog_ready
+    _catalog_ready = False
+    print("[vxparser] Live-TV endpoints locked until catalog refresh completes", flush=True)
     try:
         # Process creation stays on the FastAPI event-loop thread; only joins
         # run in a helper thread, avoiding multiprocessing fork-from-thread hazards.
@@ -111,7 +136,7 @@ async def _run_refresh_pipeline(run_id):
             common.set_setting("xtream_codec", "h")
             print(f"[vxparser] HLS catalog ready with {hls_count} live channels", flush=True)
         else:
-            print("[vxparser] No live channels found in either HLS or legacy catalog", flush=True)
+            raise RuntimeError("No live channels found in either HLS or legacy catalog")
 
         # sky_m3u8 reads and updates the same channel SQLite database as
         # sky_dbfill, so it must only start after the DB fill has completed.
@@ -120,6 +145,10 @@ async def _run_refresh_pipeline(run_id):
         if playlist_process is None:
             raise RuntimeError("VxParser did not create the playlist process")
         await _wait_for_process(playlist_process, "playlist generation", deadline)
+
+        # Only now expose the completed catalog to Xtream clients.
+        _catalog_ready = True
+        print("[vxparser] Live-TV catalog ready; endpoints unlocked", flush=True)
 
         # Test the actual Vavoo resolver after the channel database and M3U
         # have been populated. Log only channel IDs and destination hostnames.
@@ -197,8 +226,7 @@ async def _diagnose_live_sources():
                     import requests
                     probe_url = link.split("|", 1)[0]
                     try:
-                        with requests.get(
-                            probe_url,
+                        with requests.get(                            probe_url,
                             headers={"Range": "bytes=0-1023", "User-Agent": "Mozilla/5.0"},
                             stream=True,
                             timeout=(5, 15),
@@ -397,8 +425,7 @@ async def _audit_all_live_sources(batch_size=25):
         try:
             remote_payload = await asyncio.to_thread(remote_audit_request, "GET")
             remote_results = remote_payload.get("results", []) if isinstance(remote_payload, dict) else []
-            for item in remote_results:
-                cid = int(item["channel_id"])
+            for item in remote_results:                cid = int(item["channel_id"])
                 remote_row = (item["status"], item.get("stage"), item.get("detail"), int(item.get("attempts", 1)))
                 done[cid] = remote_row
                 persist(connection, cid, *remote_row[:3], attempts=remote_row[3])
@@ -597,7 +624,6 @@ async def _audit_all_live_sources(batch_size=25):
                     await process_one(channel_id)
                 finally:
                     queue.task_done()
-
         worker_count = min(3, len(pending_ids))
         await asyncio.gather(*(audit_worker() for _ in range(worker_count)))
         await flush_batch_results(force=True)
@@ -673,7 +699,9 @@ async def _restore_empty_channel_catalog():
         print(f"[vxparser] Could not inspect live channel catalog: {type(exc).__name__}: {exc}", flush=True)
         return
     if count:
-        print(f"[vxparser] Live channel catalog already contains {count} HLS channels", flush=True)
+        global _catalog_ready
+        _catalog_ready = True
+        print(f"[vxparser] Live channel catalog already contains {count} HLS channels; endpoints unlocked", flush=True)
         # Resume any incomplete audit after a free-instance sleep/restart.
         _schedule_live_audit(50)
         print("[STREAM-AUDIT] startup batch scheduled", flush=True)
