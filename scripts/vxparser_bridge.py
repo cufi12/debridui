@@ -89,6 +89,9 @@ async def _run_refresh_pipeline(run_id):
 
         await asyncio.to_thread(_diagnose_live_api)
 
+        # Launch the complete audit in the background; it does not block API startup.
+        asyncio.create_task(_audit_all_live_sources(), name="vxparser-full-live-audit")
+
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
     except asyncio.CancelledError:
@@ -206,6 +209,93 @@ async def _diagnose_live_sources():
                 print(f"[STREAM] live endpoint id={row['id']} failed error={type(exc).__name__}: {exc}", flush=True)
     except Exception as exc:
         print(f"[STREAM] post-refresh check unavailable error={type(exc).__name__}: {exc}", flush=True)
+
+
+
+# Full live-playlist audit. Sequential by design to avoid stressing Vavoo.
+_live_audit = {"status": "idle", "total": 0, "checked": 0, "playable": 0,
+               "resolve_failed": 0, "manifest_failed": 0, "segment_failed": 0,
+               "errors": 0, "started_at": None, "finished_at": None}
+
+async def _audit_all_live_sources():
+    from datetime import datetime, timezone
+    import requests
+    from urllib.parse import urljoin
+    _live_audit.update({"status": "running", "started_at": datetime.now(timezone.utc).isoformat(),
+                        "finished_at": None, "checked": 0, "playable": 0,
+                        "resolve_failed": 0, "manifest_failed": 0,
+                        "segment_failed": 0, "errors": 0})
+    try:
+        connection = sqlite3.connect(common.db1, timeout=10)
+        rows = connection.execute(
+            "SELECT id FROM channel WHERE hls IS NOT NULL AND hls != '' ORDER BY id"
+        ).fetchall()
+        connection.close()
+        _live_audit["total"] = len(rows)
+        print(f"[STREAM-AUDIT] started total={len(rows)} concurrency=1 delay=0.2s", flush=True)
+        for (channel_id,) in rows:
+            try:
+                link = await api.live("debridui", "pass", str(channel_id), "m3u8")
+                parts = urlsplit(link or "")
+                if not link or parts.scheme not in ("http", "https"):
+                    _live_audit["resolve_failed"] += 1
+                else:
+                    probe_url = link.split("|", 1)[0]
+                    with requests.get(
+                        probe_url,
+                        headers={"Range": "bytes=0-8191", "User-Agent": "Mozilla/5.0"},
+                        stream=True, timeout=(5, 15),
+                    ) as response:
+                        manifest = response.content[:8192]
+                        if response.status_code not in (200, 206) or not manifest.lstrip().startswith(b"#EXTM3U"):
+                            _live_audit["manifest_failed"] += 1
+                        else:
+                            segment_ref = next(
+                                (line.strip() for line in manifest.decode("utf-8", "replace").splitlines()
+                                 if line.strip() and not line.lstrip().startswith("#")), None
+                            )
+                            if not segment_ref:
+                                _live_audit["segment_failed"] += 1
+                            else:
+                                segment_url = urljoin(response.url, segment_ref)
+                                with requests.get(
+                                    segment_url,
+                                    headers={"Range": "bytes=0-1023", "User-Agent": "Mozilla/5.0"},
+                                    stream=True, timeout=(5, 15),
+                                ) as segment:
+                                    chunk = next(segment.iter_content(chunk_size=1024), b"")
+                                    if segment.status_code in (200, 206) and chunk:
+                                        _live_audit["playable"] += 1
+                                    else:
+                                        _live_audit["segment_failed"] += 1
+            except Exception:
+                _live_audit["errors"] += 1
+            finally:
+                _live_audit["checked"] += 1
+            if _live_audit["checked"] % 100 == 0 or _live_audit["checked"] == _live_audit["total"]:
+                print(
+                    f"[STREAM-AUDIT] progress checked={_live_audit['checked']}/{_live_audit['total']} "
+                    f"playable={_live_audit['playable']} resolve_failed={_live_audit['resolve_failed']} "
+                    f"manifest_failed={_live_audit['manifest_failed']} "
+                    f"segment_failed={_live_audit['segment_failed']} errors={_live_audit['errors']}",
+                    flush=True,
+                )
+            await asyncio.sleep(0.2)
+        _live_audit["status"] = "completed"
+    except Exception as exc:
+        _live_audit["status"] = "failed"
+        print(f"[STREAM-AUDIT] failed error={type(exc).__name__}: {exc}", flush=True)
+    finally:
+        _live_audit["finished_at"] = datetime.now(timezone.utc).isoformat()
+        print(
+            f"[STREAM-AUDIT] finished status={_live_audit['status']} "
+            f"checked={_live_audit['checked']}/{_live_audit['total']} "
+            f"playable={_live_audit['playable']} resolve_failed={_live_audit['resolve_failed']} "
+            f"manifest_failed={_live_audit['manifest_failed']} "
+            f"segment_failed={_live_audit['segment_failed']} errors={_live_audit['errors']}",
+            flush=True,
+        )
+
 
 
 def _diagnose_live_api():
@@ -381,3 +471,9 @@ async def debridui_eagle_channels():
     except Exception as exc:
         print(f"[vxparser] Eagle catalog read failed: {type(exc).__name__}: {exc}", flush=True)
         raise HTTPException(status_code=503, detail="Eagle-Kanalkatalog ist derzeit nicht lesbar.")
+
+
+@app.get("/debridui/audit/status")
+async def debridui_live_audit_status():
+    """Return aggregate progress only; never expose stream URLs or credentials."""
+    return dict(_live_audit)
