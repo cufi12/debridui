@@ -91,7 +91,7 @@ async def _run_refresh_pipeline(run_id):
         await asyncio.to_thread(_diagnose_live_api)
 
         # Launch the complete audit in the background; it does not block API startup.
-        _schedule_live_audit(25)
+        _schedule_live_audit(50)
 
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
@@ -264,7 +264,7 @@ async def _audit_all_live_sources(batch_size=25):
             url,
             headers={"Range": byte_range, "User-Agent": "Mozilla/5.0"},
             stream=True,
-            timeout=(3, 12),
+            timeout=(3, 5),
         ) as response:
             if response.status_code not in (200, 206):
                 return response.status_code, b"", response.url
@@ -329,7 +329,7 @@ async def _audit_all_live_sources(batch_size=25):
                 totals[status] += 1
         retryable = {
             cid for cid, (status, stage, detail, attempts) in done.items()
-            if status != "playable" and attempts < 3
+            if status != "playable" and attempts < 2
         }
         _live_audit.update({
             "status": "running",
@@ -346,7 +346,7 @@ async def _audit_all_live_sources(batch_size=25):
         })
         print(
             f"[STREAM-AUDIT] resumed checked={len(done)}/{len(rows)} "
-            f"remaining={len(rows)-len(done)} concurrency=1",
+            f"remaining={len(rows)-len(done)} concurrency=1 timeout=5s retry_limit=2",
             flush=True,
         )
 
@@ -461,7 +461,7 @@ async def _audit_all_live_sources(batch_size=25):
                     f"segment_failed={_live_audit['segment_failed']} errors={_live_audit['errors']}",
                     flush=True,
                 )
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.15)
 
         if batch_results:
             try:
@@ -475,7 +475,7 @@ async def _audit_all_live_sources(batch_size=25):
         pending = {
             channel_id for (channel_id,) in rows
             if channel_id not in done or (
-                done[channel_id][0] != "playable" and done[channel_id][3] < 3
+                done[channel_id][0] != "playable" and done[channel_id][3] < 2
             )
         }
         remaining = len(pending)
@@ -500,7 +500,7 @@ async def _audit_all_live_sources(batch_size=25):
         # Continue in small, throttled batches without requiring a manual trigger.
         # call_later lets the current task finish before _schedule_live_audit checks it.
         if _live_audit.get("status") == "paused":
-            asyncio.get_running_loop().call_later(3, _schedule_live_audit, 25)
+            asyncio.get_running_loop().call_later(1, _schedule_live_audit, 50)
             print("[STREAM-AUDIT] next batch scheduled in 3s", flush=True)
 
 
@@ -545,7 +545,7 @@ async def _restore_empty_channel_catalog():
     if count:
         print(f"[vxparser] Live channel catalog already contains {count} HLS channels", flush=True)
         # Resume any incomplete audit after a free-instance sleep/restart.
-        _schedule_live_audit(25)
+        _schedule_live_audit(50)
         print("[STREAM-AUDIT] startup batch scheduled", flush=True)
         return
     if not _refresh_lock.acquire(blocking=False):
@@ -687,7 +687,7 @@ async def debridui_eagle_channels():
 @app.post("/debridui/audit/run")
 async def debridui_live_audit_run(payload: dict = Body(default={})):
     """Run one bounded, sequential batch; intended for the authenticated DebridUI automation route."""
-    batch_size = payload.get("batchSize", 25)
+    batch_size = payload.get("batchSize", 50)
     if type(batch_size) is not int or batch_size < 1 or batch_size > 50:
         raise HTTPException(status_code=400, detail="batchSize must be between 1 and 50")
     if _live_audit.get("status") == "completed":
