@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from vxparser_compat import patch_vavoo_catalog
+from vxparser_patch import patch_vavoo_resolver
 
 
 class PatchVavooCatalogTests(unittest.TestCase):
@@ -32,6 +33,29 @@ def sky_dbfill():
             self.assertIn("timeout=(5, 20)", patched)
             patch_vavoo_catalog(path)
             self.assertEqual(path.read_text(encoding="utf-8"), patched)
+
+
+    def test_patches_legacy_watched_signature_and_resolver(self):
+        source = """import os, time, json, base64, requests
+def getWatchedSig():
+    return "legacy-signature"
+def callApi(action, params):
+    return None
+def resolve_link(link):
+    return "legacy"
+def getLinks(action, params):
+    return []
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "vavoo.py"
+            path.write_text(source, encoding="utf-8")
+            patch_vavoo_resolver(path)
+            patched = path.read_text(encoding="utf-8")
+            self.assertIn("https://www.vavoo.tv/api/app/ping", patched)
+            self.assertIn('"addonSig"', patched)
+            self.assertIn('"clientVersion": "3.1.21"', patched)
+            self.assertNotIn("legacy-signature", patched)
+            compile(patched, str(path), "exec")
 
     def test_fails_closed_on_unrecognized_upstream_source(self):
         with tempfile.TemporaryDirectory() as directory:
