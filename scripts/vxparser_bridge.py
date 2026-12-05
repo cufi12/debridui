@@ -7,7 +7,8 @@ import services
 import threading
 import time
 import sqlite3
-from urllib.parse import urlsplit
+import os
+from urllib.parse import urlsplit, parse_qsl
 import api
 
 PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
@@ -88,6 +89,9 @@ async def _run_refresh_pipeline(run_id):
         await _diagnose_live_sources()
 
         await asyncio.to_thread(_diagnose_live_api)
+
+        # Launch the complete audit in the background; it does not block API startup.
+        _schedule_live_audit(50)
 
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
@@ -208,6 +212,392 @@ async def _diagnose_live_sources():
         print(f"[STREAM] post-refresh check unavailable error={type(exc).__name__}: {exc}", flush=True)
 
 
+
+# Full live-playlist audit. Resolver calls stay serial; HLS fetches use a small bounded pool.
+_live_audit = {"status": "idle", "total": 0, "checked": 0, "playable": 0,
+               "resolve_failed": 0, "manifest_failed": 0, "segment_failed": 0,
+               "errors": 0, "started_at": None, "finished_at": None}
+
+
+_audit_task = None
+
+def _schedule_live_audit(batch_size=25):
+    """Schedule one bounded audit batch; never run overlapping batches."""
+    global _audit_task
+    if _audit_task is not None and not _audit_task.done():
+        return False
+    _live_audit["status"] = "running"
+    _live_audit["finished_at"] = None
+    _audit_task = asyncio.create_task(
+        _audit_all_live_sources(batch_size=batch_size),
+        name="vxparser-live-audit-batch",
+    )
+    return True
+
+
+async def _audit_all_live_sources(batch_size=25):
+    """Resume a throttled audit from SQLite; persist each channel result before moving on."""
+    from datetime import datetime, timezone
+    import requests
+    from urllib.parse import urljoin
+
+    def db_connect():
+        conn = sqlite3.connect(common.db1, timeout=10)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS vx_live_audit_results (
+                channel_id INTEGER PRIMARY KEY,
+                status TEXT NOT NULL,
+                stage TEXT,
+                detail TEXT,
+                checked_at TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 1
+            )
+        """)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(vx_live_audit_results)")}
+        if "attempts" not in columns:
+            conn.execute("ALTER TABLE vx_live_audit_results ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1")
+        conn.commit()
+        return conn
+
+    def split_stream_url(value, inherited_headers=None):
+        parts = str(value or "").split("|", 1)
+        target_url = parts[0]
+        request_headers = dict(inherited_headers or {})
+        if len(parts) == 2:
+            for key, val in parse_qsl(parts[1].replace("|", "&"), keep_blank_values=True):
+                normalized = key.strip().lower()
+                if normalized == "user-agent" and val:
+                    request_headers["User-Agent"] = val
+                elif normalized == "referer" and val:
+                    request_headers["Referer"] = val
+                elif normalized == "origin" and val:
+                    request_headers["Origin"] = val
+        return target_url, request_headers
+
+    def fetch_bytes(url, byte_range, limit, request_headers=None):
+        headers = {"Range": byte_range, "User-Agent": "Mozilla/5.0"}
+        if request_headers:
+            headers.update(request_headers)
+        with requests.get(
+            url,
+            headers=headers,
+            stream=True,
+            timeout=(4, 12),
+        ) as response:
+            if response.status_code not in (200, 206):
+                return response.status_code, b"", response.url
+            chunks = []
+            size = 0
+            for chunk in response.iter_content(chunk_size=min(4096, limit)):
+                if not chunk:
+                    continue
+                remaining = limit - size
+                chunks.append(chunk[:remaining])
+                size += min(len(chunk), remaining)
+                if size >= limit:
+                    break
+            return response.status_code, b"".join(chunks), response.url
+
+    def persist(conn, channel_id, status, stage=None, detail=None, attempts=1):
+        conn.execute(
+            "INSERT OR REPLACE INTO vx_live_audit_results "
+            "(channel_id,status,stage,detail,checked_at,attempts) VALUES (?,?,?,?,?,?)",
+            (channel_id, status, stage, str(detail or "")[:180],
+             datetime.now(timezone.utc).isoformat(), attempts),
+        )
+        conn.commit()
+
+    def remote_audit_request(method, payload=None):
+        secret = os.environ.get("VXPARSER_REFRESH_SECRET")
+        if not secret:
+            return None
+        app_port = os.environ.get("PORT", "3000")
+        endpoint = f"http://127.0.0.1:{app_port}/api/iptv/vxparser/audit/results"
+        headers = {"Authorization": f"Bearer {secret}"}
+        response = requests.request(method, endpoint, headers=headers, json=payload, timeout=(3, 15))
+        response.raise_for_status()
+        return response.json()
+
+    connection = None
+    try:
+        connection = db_connect()
+        # Audit the complete live playlist, but put German and Albanian
+        # channel groups first so the requested regions are verified sooner.
+        priority_predicate = """
+            LOWER(COALESCE(grp, '')) LIKE '%german%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%deutsch%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%germany%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%austria%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%swiss%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%schweiz%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%österreich%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%alban%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%shqip%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%kosov%'
+            OR LOWER(COALESCE(country, '')) IN
+                ('de', 'deu', 'ger', 'germany', 'deutschland',
+                 'at', 'aut', 'austria', 'österreich',
+                 'ch', 'che', 'switzerland', 'schweiz',
+                 'al', 'alb', 'albania', 'albanien',
+                 'xk', 'kosovo', 'kosova')
+            OR LOWER(COALESCE(name, '')) LIKE '%shqip%'
+            OR LOWER(COALESCE(name, '')) LIKE '%alban%'
+            OR LOWER(COALESCE(name, '')) LIKE '%kosov%'
+        """
+        priority_count = connection.execute(
+            "SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != '' "
+            "AND (" + priority_predicate + ")"
+        ).fetchone()[0]
+        rows = connection.execute(
+            "SELECT id FROM channel WHERE hls IS NOT NULL AND hls != '' "
+            "ORDER BY CASE WHEN (" + priority_predicate + ") THEN 0 ELSE 1 END, id"
+        ).fetchall()
+        done_rows = connection.execute(
+            "SELECT channel_id,status,stage,detail,attempts FROM vx_live_audit_results"
+        ).fetchall()
+        done = {row[0]: row[1:] for row in done_rows}
+        remote_results = []
+        try:
+            remote_payload = await asyncio.to_thread(remote_audit_request, "GET")
+            remote_results = remote_payload.get("results", []) if isinstance(remote_payload, dict) else []
+            for item in remote_results:
+                cid = int(item["channel_id"])
+                remote_row = (item["status"], item.get("stage"), item.get("detail"), int(item.get("attempts", 1)))
+                done[cid] = remote_row
+                persist(connection, cid, *remote_row[:3], attempts=remote_row[3])
+            print(f"[STREAM-AUDIT] durable store loaded rows={len(remote_results)}", flush=True)
+        except Exception as remote_error:
+            print(f"[STREAM-AUDIT] durable store read unavailable error={type(remote_error).__name__}", flush=True)
+        totals = {"playable": 0, "resolve_failed": 0, "manifest_failed": 0,
+                  "segment_failed": 0, "errors": 0}
+        for _, (status, _, _, _) in done.items():
+            if status in totals:
+                totals[status] += 1
+        # Retry non-playable results up to two additional times. This helps
+        # distinguish transient CDN failures from consistently unavailable sources.
+        retryable = {
+            cid for cid, (status, stage, detail, attempts) in done.items()
+            if status != "playable" and attempts < 3
+        }
+        _live_audit.update({
+            "status": "running",
+            "started_at": _live_audit.get("started_at") or datetime.now(timezone.utc).isoformat(),
+            "finished_at": None,
+            "total": len(rows),
+            "checked": len(done),
+            **totals,
+            "failed_channels": [
+                {"channel_id": cid, "stage": stage, "detail": detail}
+                for cid, (status, stage, detail, attempts) in done.items()
+                if status != "playable"
+            ][:250],
+        })
+        print(
+            f"[STREAM-AUDIT] resumed checked={len(done)}/{len(rows)} "
+            f"remaining={len(rows)-len(done)} german_albanian_priority={priority_count} "
+            f"hls_fetch_concurrency=3 resolver=serial timeout=12s retry_limit=3",
+            flush=True,
+        )
+
+        pending_ids = []
+        for (channel_id,) in rows:
+            previous = done.get(channel_id)
+            if previous is not None and channel_id not in retryable:
+                continue
+            if len(pending_ids) >= batch_size:
+                break
+            pending_ids.append(channel_id)
+
+        processed_this_batch = 0
+        batch_results = []
+        flush_lock = asyncio.Lock()
+
+        async def flush_batch_results(force=False):
+            async with flush_lock:
+                if not batch_results or (not force and len(batch_results) < 10):
+                    return True
+                chunk = list(batch_results[:50] if force else batch_results[:10])
+                try:
+                    saved = await asyncio.to_thread(
+                        remote_audit_request, "POST", {"results": chunk}
+                    )
+                    del batch_results[:len(chunk)]
+                    label = "saved" if force else "checkpoint saved"
+                    print(f"[STREAM-AUDIT] durable store {label}={saved.get('saved', 0)}", flush=True)
+                    return True
+                except Exception as remote_error:
+                    print(
+                        f"[STREAM-AUDIT] durable store checkpoint unavailable "
+                        f"error={type(remote_error).__name__}",
+                        flush=True,
+                    )
+                    return False
+
+        async def process_one(channel_id):
+            nonlocal processed_this_batch
+            previous = done.get(channel_id)
+            attempt = (previous[3] + 1) if previous else 1
+            status_name, stage, detail = "errors", "request", "unknown"
+            try:
+                # Resolver uses VXParser's shared SQLite connection and remains
+                # on the event-loop thread; only independent HLS HTTP reads fan out.
+                try:
+                    link = await api.live("debridui", "pass", str(channel_id), "m3u8")
+                except requests.Timeout as exc:
+                    status_name, stage, detail = "errors", "resolver_timeout", type(exc).__name__
+                    link = None
+                parts = urlsplit(link or "")
+                if status_name == "errors" and stage == "resolver_timeout":
+                    pass
+                elif not link or parts.scheme not in ("http", "https"):
+                    status_name, stage, detail = "resolve_failed", "resolve", "empty or non-HTTP(S) result"
+                else:
+                    current_url, current_headers = split_stream_url(link)
+                    finished_channel = False
+                    for depth in range(4):
+                        target_host = urlsplit(current_url).hostname or "unknown"
+                        try:
+                            code, payload, effective_url = await asyncio.to_thread(
+                                fetch_bytes, current_url, "bytes=0-8191", 8192, current_headers
+                            )
+                        except requests.Timeout as exc:
+                            status_name, stage, detail = "errors", "manifest_timeout", f"{type(exc).__name__} {target_host}"
+                            finished_channel = True
+                            break
+                        if code not in (200, 206) or not payload.lstrip().startswith(b"#EXTM3U"):
+                            manifest_host = urlsplit(effective_url).hostname or target_host
+                            status_name, stage, detail = "manifest_failed", "manifest", f"HTTP {code} {manifest_host}; invalid HLS manifest"
+                            finished_channel = True
+                            break
+                        lines = [line.strip() for line in payload.decode("utf-8", "replace").splitlines()
+                                 if line.strip()]
+                        uri = next((line for line in lines if not line.startswith("#")), None)
+                        if not uri:
+                            status_name, stage, detail = "segment_failed", "playlist", "no media or child-playlist URI"
+                            finished_channel = True
+                            break
+                        next_url = urljoin(effective_url, uri)
+                        next_url, next_headers = split_stream_url(next_url, current_headers)
+                        is_master = any(line.startswith("#EXT-X-STREAM-INF") for line in lines)
+                        if is_master and depth < 3:
+                            current_url = next_url
+                            current_headers = next_headers
+                            continue
+                        if is_master:
+                            status_name, stage, detail = "segment_failed", "playlist", "master playlist nesting exceeds 3 levels"
+                            finished_channel = True
+                            break
+                        segment_host = urlsplit(next_url).hostname or "unknown"
+                        try:
+                            seg_code, chunk, _ = await asyncio.to_thread(
+                                fetch_bytes, next_url, "bytes=0-1023", 1024, next_headers
+                            )
+                        except requests.Timeout as exc:
+                            status_name, stage, detail = "errors", "segment_timeout", f"{type(exc).__name__} {segment_host}"
+                            finished_channel = True
+                            break
+                        if seg_code in (200, 206) and chunk:
+                            status_name, stage, detail = "playable", None, None
+                        else:
+                            status_name, stage, detail = "segment_failed", "segment", f"HTTP {seg_code}; empty media response"
+                        finished_channel = True
+                        break
+                    if not finished_channel:
+                        status_name, stage, detail = "segment_failed", "playlist", "playlist traversal did not reach media"
+            except requests.RequestException as exc:
+                status_name, stage, detail = "errors", "request", type(exc).__name__
+            except Exception as exc:
+                status_name, stage, detail = "errors", "exception", f"{type(exc).__name__}: {exc}"
+
+            # Keep diagnostics free of upstream URLs or arbitrary exception text.
+            if status_name == "errors" and stage in ("request", "exception"):
+                detail = type(detail).__name__ if not isinstance(detail, str) else str(detail).split(":", 1)[0]
+            persist(connection, channel_id, status_name, stage, detail, attempt)
+            batch_results.append({
+                "channel_id": int(channel_id), "status": status_name,
+                "stage": stage, "detail": str(detail or "")[:120], "attempts": attempt,
+            })
+            processed_this_batch += 1
+            if previous and previous[0] in totals:
+                _live_audit[previous[0]] = max(0, _live_audit[previous[0]] - 1)
+            _live_audit["failed_channels"] = [
+                item for item in _live_audit["failed_channels"]
+                if item.get("channel_id") != channel_id
+            ]
+            done[channel_id] = (status_name, stage, str(detail or "")[:180], attempt)
+            if previous is None:
+                _live_audit["checked"] += 1
+            _live_audit[status_name] += 1
+            if status_name != "playable":
+                item = {"channel_id": channel_id, "stage": stage, "detail": str(detail)[:180]}
+                if len(_live_audit["failed_channels"]) < 250:
+                    _live_audit["failed_channels"].append(item)
+                print(f"[STREAM-AUDIT] channel_id={channel_id} stage={stage} detail={detail}", flush=True)
+
+            if _live_audit["checked"] % 25 == 0 or _live_audit["checked"] == _live_audit["total"]:
+                print(
+                    f"[STREAM-AUDIT] progress checked={_live_audit['checked']}/{_live_audit['total']} "
+                    f"playable={_live_audit['playable']} resolve_failed={_live_audit['resolve_failed']} "
+                    f"manifest_failed={_live_audit['manifest_failed']} "
+                    f"segment_failed={_live_audit['segment_failed']} errors={_live_audit['errors']}",
+                    flush=True,
+                )
+            if len(batch_results) >= 10:
+                await flush_batch_results()
+            await asyncio.sleep(0.15)
+
+        queue = asyncio.Queue()
+        for channel_id in pending_ids:
+            queue.put_nowait(channel_id)
+
+        async def audit_worker():
+            while not queue.empty():
+                try:
+                    channel_id = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
+                try:
+                    await process_one(channel_id)
+                finally:
+                    queue.task_done()
+
+        worker_count = min(3, len(pending_ids))
+        await asyncio.gather(*(audit_worker() for _ in range(worker_count)))
+        await flush_batch_results(force=True)
+
+        pending = {
+            channel_id for (channel_id,) in rows
+            if channel_id not in done or (
+                done[channel_id][0] != "playable" and done[channel_id][3] < 3
+            )
+        }
+        remaining = len(pending)
+        _live_audit["status"] = "completed" if remaining == 0 else "paused"
+        print(f"[STREAM-AUDIT] batch finished processed={processed_this_batch} remaining={remaining}", flush=True)
+    except Exception as exc:
+        _live_audit["status"] = "failed"
+        print(f"[STREAM-AUDIT] failed error={type(exc).__name__}: {exc}", flush=True)
+    finally:
+        if connection is not None:
+            connection.close()
+        _live_audit["finished_at"] = datetime.now(timezone.utc).isoformat()
+        print(
+            f"[STREAM-AUDIT] finished status={_live_audit['status']} "
+            f"checked={_live_audit['checked']}/{_live_audit['total']} "
+            f"playable={_live_audit['playable']} resolve_failed={_live_audit['resolve_failed']} "
+            f"manifest_failed={_live_audit['manifest_failed']} "
+            f"segment_failed={_live_audit['segment_failed']} errors={_live_audit['errors']}",
+            flush=True,
+        )
+
+        # Continue in small, throttled batches without requiring a manual trigger.
+        # call_later lets the current task finish before _schedule_live_audit checks it.
+        if _live_audit.get("status") == "paused":
+            asyncio.get_running_loop().call_later(1, _schedule_live_audit, 50)
+            print("[STREAM-AUDIT] next batch scheduled in 3s", flush=True)
+
+
+
 def _diagnose_live_api():
     """Verify the compact Xtream live-stream API used by DebridUI."""
     import requests
@@ -247,6 +637,9 @@ async def _restore_empty_channel_catalog():
         return
     if count:
         print(f"[vxparser] Live channel catalog already contains {count} HLS channels", flush=True)
+        # Resume any incomplete audit after a free-instance sleep/restart.
+        _schedule_live_audit(50)
+        print("[STREAM-AUDIT] startup batch scheduled", flush=True)
         return
     if not _refresh_lock.acquire(blocking=False):
         print("[vxparser] Initial channel catalog refresh skipped: another refresh is active", flush=True)
@@ -332,3 +725,71 @@ async def debridui_refresh(payload: dict = Body(...)):
         print(f"[vxparser] Could not start refresh worker: {error}", flush=True)
         raise HTTPException(status_code=500, detail="Refresh worker could not be started.") from exc
     return {"success": True, "runId": run_id, "status": "started"}
+
+
+@app.get("/debridui/channels/eagle")
+async def debridui_eagle_channels():
+    """Return Eagle channel metadata only; never expose signed URLs or credentials."""
+    try:
+        connection = sqlite3.connect(common.db1, timeout=5)
+        connection.row_factory = sqlite3.Row
+        columns = [row["name"] for row in connection.execute("PRAGMA table_info(channel)").fetchall()]
+        if "id" not in columns:
+            raise RuntimeError("channel table has no id column")
+        safe_columns = [
+            name for name in columns
+            if name.lower() in {
+                "id", "name", "title", "category", "category_id", "group",
+                "group_id", "grp", "type", "provider", "source", "country",
+                "language", "logo", "hls", "url"
+            }
+        ]
+        searchable = [
+            name for name in safe_columns
+            if name.lower() not in {"id", "hls", "url", "logo"}
+        ]
+        if not searchable:
+            searchable = [name for name in safe_columns if name.lower() != "id"]
+        if searchable:
+            predicate = " OR ".join('LOWER(COALESCE(CAST("' + name.replace('"', '""') + '" AS TEXT), \'\')) LIKE ?' for name in searchable)
+            rows = connection.execute(
+                "SELECT " + ", ".join('"' + name.replace('"', '""') + '"' for name in safe_columns) +
+                " FROM channel WHERE " + predicate + " ORDER BY id LIMIT 5000",
+                tuple("%eagle%" for _ in searchable),
+            ).fetchall()
+        else:
+            rows = []
+        total = connection.execute("SELECT COUNT(*) FROM channel").fetchone()[0]
+        result = []
+        for row in rows:
+            item = {}
+            for name in safe_columns:
+                if name.lower() in {"hls", "url"}:
+                    item["has_hls" if name.lower() == "hls" else "has_legacy_url"] = bool(row[name])
+                elif name.lower() != "logo":
+                    item[name] = row[name]
+            result.append(item)
+        connection.close()
+        return {"total_channels": total, "eagle_matches": len(result), "channels": result}
+    except Exception as exc:
+        print(f"[vxparser] Eagle catalog read failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Eagle-Kanalkatalog ist derzeit nicht lesbar.")
+
+
+
+@app.post("/debridui/audit/run")
+async def debridui_live_audit_run(payload: dict = Body(default={})):
+    """Run one bounded, sequential batch; intended for the authenticated DebridUI automation route."""
+    batch_size = payload.get("batchSize", 50)
+    if type(batch_size) is not int or batch_size < 1 or batch_size > 50:
+        raise HTTPException(status_code=400, detail="batchSize must be between 1 and 50")
+    if _live_audit.get("status") == "completed":
+        return {"success": True, "status": "completed", "checked": _live_audit.get("checked", 0)}
+    scheduled = _schedule_live_audit(batch_size)
+    return {"success": True, "status": "running" if scheduled else "already_running",
+            "batchSize": batch_size}
+
+@app.get("/debridui/audit/status")
+async def debridui_live_audit_status():
+    """Return aggregate progress only; never expose stream URLs or credentials."""
+    return dict(_live_audit)

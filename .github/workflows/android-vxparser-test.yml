@@ -1,0 +1,90 @@
+name: Build DebridUI VXParser test APKs
+# Push builds publish the two APK files as separate prerelease assets.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-vxparser-test.yml"
+  push:
+    branches:
+      - test/vxparser-apk-20261204
+    paths:
+      - "android/**"
+      - ".github/workflows/android-vxparser-test.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out test branch
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build Android TV test APK
+        run: gradle -p android :app:assembleDebug --no-daemon
+
+      - name: Build Android phone test APK
+        run: gradle -p android :mobile:assembleDebug --no-daemon
+
+      - name: Prepare and verify APKs
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk DebridUI-TV-VXParser-test.apk
+          cp android/mobile/build/outputs/apk/debug/mobile-debug.apk DebridUI-Android-VXParser-test.apk
+          for apk in DebridUI-TV-VXParser-test.apk DebridUI-Android-VXParser-test.apk; do
+            test -s "$apk"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+            "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | head -n 1
+            unzip -t "$apk" | tail -n 1
+            sha256sum "$apk"
+          done
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DebridUI-VXParser-test-APKs
+          path: |
+            DebridUI-TV-VXParser-test.apk
+            DebridUI-Android-VXParser-test.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish separate test release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: vxparser-apk-test-${{ github.run_number }}
+          name: DebridUI VXParser APK Test ${{ github.run_number }}
+          body: |
+            Separate test APKs pointing only to the isolated VXParser integration-test service.
+            Not a production release. VOD data and production APKs are unchanged.
+          prerelease: true
+          make_latest: false
+          files: |
+            DebridUI-TV-VXParser-test.apk
+            DebridUI-Android-VXParser-test.apk

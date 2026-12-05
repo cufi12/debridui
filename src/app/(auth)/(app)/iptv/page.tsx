@@ -19,7 +19,7 @@ type IPTVConfig = { playlistUrl?: string; epgUrl?: string };
 
 async function fetchIPTVText(url: string): Promise<string> {
     const isInternalVxParser = url === "/api/iptv/vxparser/playlist";
-    const attempts = isInternalVxParser ? 12 : 1;
+    const attempts = isInternalVxParser ? 36 : 1;
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt < attempts; attempt++) {
@@ -56,7 +56,7 @@ async function fetchIPTVText(url: string): Promise<string> {
             const retryDelayMs =
                 Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
                     ? Math.min(retryAfterSeconds, 30) * 1000
-                    : 15000;
+                    : 5000;
             await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
             continue;
         }
@@ -76,6 +76,44 @@ function getNowNext(channel: IPTVChannel, programs: XMLTVProgram[]) {
         current: matching.find((program) => program.start <= now && program.stop > now),
         next: matching.find((program) => program.start > now),
     };
+}
+
+const CHANNEL_LANGUAGE_LABELS = [
+    { name: "Albanisch", terms: ["alban", "shqip", "albania"], codes: ["AL", "ALB"] },
+    { name: "German", terms: ["german", "deutsch", "germany", "deu", "deutschland"], codes: ["DE", "DEU"] },
+    { name: "Schweiz", terms: ["schweiz", "swiss", "suisse", "svizzera", "switzerland"], codes: ["CH", "CHE"] },
+    { name: "Türkisch", terms: ["turk", "türk", "turkiye", "türkiye"], codes: [] },
+] as const;
+
+function classifyChannelLanguage(channel: IPTVChannel): string | null {
+    const groupValue = (channel.group || "").trim().toLocaleUpperCase("de");
+    const groupCode = groupValue.match(/(?:^|[^A-Z0-9])(ALB?|DEU?|CH)(?=$|[^A-Z0-9])/)?.[1];
+    const searchable = [channel.group, channel.name, channel.tvgId || "", channel.countryCode || ""]
+        .join(" ")
+        .toLocaleLowerCase("de");
+    const countryCode = (channel.countryCode || "").trim().toUpperCase();
+    const explicitCode = CHANNEL_LANGUAGE_LABELS.find((label) => label.codes.includes(countryCode as never));
+    if (explicitCode) return explicitCode.name;
+    const groupMatch = groupCode
+        ? CHANNEL_LANGUAGE_LABELS.find((label) => label.codes.includes(groupCode as never))
+        : undefined;
+    if (groupMatch) return groupMatch.name;
+    const hasCountryCode = (code: string) =>
+        new RegExp(`(^|[^a-z0-9])${code.toLowerCase()}([^a-z0-9]|$)`).test(searchable);
+    return CHANNEL_LANGUAGE_LABELS.find(
+        (label) =>
+            label.terms.some((term) => searchable.includes(term)) ||
+            label.codes.some(hasCountryCode)
+    )?.name ?? null;
+}
+
+function requestedChannelLanguage(query: string): string | null {
+    const normalized = query.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+    if (/alban|shqip/.test(normalized)) return "Albanisch";
+    if (/german|deutsch|germany|deu/.test(normalized)) return "German";
+    if (/schweiz|swiss|suisse|svizzera|switzerland/.test(normalized)) return "Schweiz";
+    if (/turk|turkiye/.test(normalized)) return "Türkisch";
+    return null;
 }
 
 export default function IPTVPage() {
@@ -171,14 +209,8 @@ export default function IPTVPage() {
         ])
             .then(([idbCache, localCache]) => {
                 const cached = idbCache?.url === savedUrl ? idbCache : localCache;
-                // The internal VXParser playlist contains short-lived signed stream URLs.
-                // Always fetch a fresh copy instead of reusing stale browser-cached URLs.
-                if (
-                    savedUrl !== "/api/iptv/vxparser/playlist" &&
-                    cached?.url === savedUrl &&
-                    Array.isArray(cached.channels) &&
-                    cached.channels.length
-                ) {
+                // VXParser proxy-capability URLs remain valid for one year. Reuse the parsed list on page visits.
+                if (cached?.url === savedUrl && Array.isArray(cached.channels) && cached.channels.length) {
                     if (!cancelled) setChannels(cached.channels);
                     return null;
                 }
@@ -224,40 +256,26 @@ export default function IPTVPage() {
 
     const visible = useMemo(() => {
         const query = channelSearch.trim().toLocaleLowerCase("de");
+        const language = requestedChannelLanguage(query);
         return channels.filter((channel) => {
             const matchesFavorite = filter !== "Favoriten" || favorites.includes(channel.id);
+            if (!matchesFavorite) return false;
+            // Language/country searches select the classified channel group instead of
+            // accidentally matching unrelated provider text or channel identifiers.
+            if (language) return classifyChannelLanguage(channel) === language;
             const searchable = [channel.name, channel.group || "", channel.tvgId || ""]
                 .join(" ")
                 .toLocaleLowerCase("de");
-            return matchesFavorite && (!query || searchable.includes(query));
+            return !query || searchable.includes(query);
         });
     }, [channels, filter, favorites, channelSearch]);
     const groupedChannels = useMemo(() => {
-        const labels = [
-            { name: "Albanisch", terms: ["alban", "shqip", "albania"], codes: ["AL"] },
-            { name: "German", terms: ["german", "deutsch", "germany", "deu", "deutschland"], codes: ["DE"] },
-            { name: "Schweiz", terms: ["schweiz", "swiss", "suisse", "svizzera", "switzerland"], codes: ["CH"] },
-            { name: "Türkisch", terms: ["turk", "türk", "turkiye", "türkiye"], codes: [] },
-        ];
         const groups = new Map<string, IPTVChannel[]>();
-        for (const label of labels) groups.set(label.name, []);
+        for (const label of CHANNEL_LANGUAGE_LABELS) groups.set(label.name, []);
         for (const channel of visible) {
-            const groupValue = (channel.group || "").trim().toLocaleUpperCase("de");
-            const groupCode = groupValue.match(/(?:^|[^A-Z0-9])(AL|DE|CH)(?=$|[^A-Z0-9])/)?.[1];
-            const searchable = [channel.group, channel.name, channel.tvgId || "", channel.countryCode || ""]
-                .join(" ")
-                .toLocaleLowerCase("de");
-            const hasCountryCode = (code: string) =>
-                new RegExp(`(^|[^a-z0-9])${code.toLowerCase()}([^a-z0-9]|$)`).test(searchable);
-            const match =
-                (groupCode ? labels.find((label) => label.codes?.includes(groupCode)) : undefined) ||
-                labels.find(
-                    (label) =>
-                        label.terms.some((term) => searchable.includes(term)) ||
-                        (label.codes || []).some(hasCountryCode)
-                );
-            if (match) {
-                groups.get(match.name)?.push(channel);
+            const language = classifyChannelLanguage(channel);
+            if (language) {
+                groups.get(language)?.push(channel);
                 continue;
             }
             const providerGroup = (channel.group || "").trim() || "Weitere Sender";
