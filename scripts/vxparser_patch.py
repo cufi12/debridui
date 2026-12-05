@@ -16,7 +16,7 @@ def patch_vavoo_resolver(vavoo_file: Path) -> None:
     # Replace the obsolete desktop signature handshake with the current Android app ping.
     signature_marker = "def getWatchedSig():"
     signature_start = source.find(signature_marker)
-    signature_end = source.find("\\ndef callApi(", signature_start)
+    signature_end = source.find("\ndef callApi(", signature_start)
     if signature_start < 0 or signature_end < 0:
         raise RuntimeError("Unsupported VXParser vavoo.py: watched-signature block not found")
     signature_replacement = '''def getWatchedSig():
