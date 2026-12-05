@@ -27,18 +27,17 @@ def sky_dbfill():
             patch_vavoo_catalog(path)
             patched = path.read_text(encoding="utf-8")
             self.assertIn("for attempt in range(3):", patched)
-            self.assertIn("isinstance(payload.get(\"items\"), list)", patched)
+            self.assertIn('isinstance(payload.get("items"), list)', patched)
             self.assertIn("skipping this group after 3 attempts", patched)
             self.assertIn("Vavoo signature endpoint status=", patched)
             self.assertIn("timeout=(5, 20)", patched)
             patch_vavoo_catalog(path)
             self.assertEqual(path.read_text(encoding="utf-8"), patched)
 
-
-    def test_patches_legacy_watched_signature_and_resolver(self):
-        source = """import os, time, json, base64, requests
+    def test_keeps_upstream_signature_and_uses_current_resolver_contract(self):
+        source = """import requests
 def getWatchedSig():
-    return "legacy-signature"
+    return "upstream-lokke-signature"
 def callApi(action, params):
     return None
 def resolve_link(link):
@@ -51,10 +50,11 @@ def getLinks(action, params):
             path.write_text(source, encoding="utf-8")
             patch_vavoo_resolver(path)
             patched = path.read_text(encoding="utf-8")
-            self.assertIn("https://www.vavoo.tv/api/app/ping", patched)
-            self.assertIn('"addonSig"', patched)
-            self.assertIn('"clientVersion": "3.1.21"', patched)
-            self.assertNotIn("legacy-signature", patched)
+            self.assertIn("upstream-lokke-signature", patched)
+            self.assertIn('"user-agent": "MediaHubMX/2"', patched)
+            self.assertIn('"clientVersion": "3.0.2"', patched)
+            self.assertNotIn('"clientVersion": "3.1.21"', patched)
+            self.assertIn("response.text", patched)
             compile(patched, str(path), "exec")
 
     def test_fails_closed_on_unrecognized_upstream_source(self):
