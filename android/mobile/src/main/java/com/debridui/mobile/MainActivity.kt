@@ -96,6 +96,7 @@ class MainActivity : Activity() {
         val scheme = uri.scheme?.lowercase() ?: return false
         if (scheme == "https" || scheme == "http") return false
 
+        // Handle VLC intent:// links from the embedded IPTV page.
         return try {
             val launchIntent = if (scheme == "intent") {
                 Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).apply {
