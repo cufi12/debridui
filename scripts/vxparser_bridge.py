@@ -197,8 +197,7 @@ async def _diagnose_live_sources():
                 import requests
                 def _request_local_live():
                     with requests.get(
-                        f"http://127.0.0.1:8080/live/debridui/pass/{int(row['id'])}.m3u8",
-                        allow_redirects=False,
+                        f"http://127.0.0.1:8080/live/debridui/pass/{int(row['id'])}.m3u8",                        allow_redirects=False,
                         stream=True,
                         timeout=(5, 20),
                     ) as local_live:
@@ -397,8 +396,7 @@ async def _audit_all_live_sources(batch_size=25):
             OR LOWER(COALESCE(grp, '')) LIKE '%schweiz%'
             OR LOWER(COALESCE(grp, '')) LIKE '%österreich%'
             OR LOWER(COALESCE(grp, '')) LIKE '%alban%'
-            OR LOWER(COALESCE(grp, '')) LIKE '%shqip%'
-            OR LOWER(COALESCE(grp, '')) LIKE '%kosov%'
+            OR LOWER(COALESCE(grp, '')) LIKE '%shqip%'            OR LOWER(COALESCE(grp, '')) LIKE '%kosov%'
             OR LOWER(COALESCE(country, '')) IN
                 ('de', 'deu', 'ger', 'germany', 'deutschland',
                  'at', 'aut', 'austria', 'österreich',
@@ -425,7 +423,8 @@ async def _audit_all_live_sources(batch_size=25):
         try:
             remote_payload = await asyncio.to_thread(remote_audit_request, "GET")
             remote_results = remote_payload.get("results", []) if isinstance(remote_payload, dict) else []
-            for item in remote_results:                cid = int(item["channel_id"])
+            for item in remote_results:
+                cid = int(item["channel_id"])
                 remote_row = (item["status"], item.get("stage"), item.get("detail"), int(item.get("attempts", 1)))
                 done[cid] = remote_row
                 persist(connection, cid, *remote_row[:3], attempts=remote_row[3])
@@ -597,7 +596,6 @@ async def _audit_all_live_sources(batch_size=25):
                 if len(_live_audit["failed_channels"]) < 250:
                     _live_audit["failed_channels"].append(item)
                 print(f"[STREAM-AUDIT] channel_id={channel_id} stage={stage} detail={detail}", flush=True)
-
             if _live_audit["checked"] % 25 == 0 or _live_audit["checked"] == _live_audit["total"]:
                 print(
                     f"[STREAM-AUDIT] progress checked={_live_audit['checked']}/{_live_audit['total']} "
