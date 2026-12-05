@@ -430,6 +430,12 @@ async def _audit_all_live_sources(batch_size=25):
             flush=True,
         )
 
+        # Continue in small, throttled batches without requiring a manual trigger.
+        # call_later lets the current task finish before _schedule_live_audit checks it.
+        if _live_audit.get("status") == "paused":
+            asyncio.get_running_loop().call_later(3, _schedule_live_audit, 25)
+            print("[STREAM-AUDIT] next batch scheduled in 3s", flush=True)
+
 
 
 def _diagnose_live_api():
