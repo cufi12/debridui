@@ -225,6 +225,8 @@ def _schedule_live_audit(batch_size=25):
     global _audit_task
     if _audit_task is not None and not _audit_task.done():
         return False
+    _live_audit["status"] = "running"
+    _live_audit["finished_at"] = None
     _audit_task = asyncio.create_task(
         _audit_all_live_sources(batch_size=batch_size),
         name="vxparser-live-audit-batch",
