@@ -11,6 +11,43 @@ import os
 from urllib.parse import urlsplit, parse_qsl
 import api
 
+# Diagnose exact live-ID failures without recording credentials or source URLs.
+@app.middleware("http")
+async def _diagnose_live_id_request(request, call_next):
+    path = request.url.path
+    if not path.startswith("/live/"):
+        return await call_next(request)
+    parts = path.strip("/").split("/")
+    stream_file = parts[-1] if parts else ""
+    stream_id = stream_file.rsplit(".", 1)[0]
+    row_found = False
+    hls_present = False
+    try:
+        if stream_id.isdigit():
+            connection = sqlite3.connect(common.db1, timeout=3)
+            try:
+                row = connection.execute(
+                    "SELECT hls FROM channel WHERE id = ?", (stream_id,)
+                ).fetchone()
+                row_found = row is not None
+                hls_present = bool(row and row[0])
+            finally:
+                connection.close()
+        response = await call_next(request)
+        print(
+            f"[STREAM-ID-DIAG] id={stream_id} row_found={row_found} "
+            f"hls_present={hls_present} response_status={response.status_code}",
+            flush=True,
+        )
+        return response
+    except Exception as exc:
+        print(
+            f"[STREAM-ID-DIAG] id={stream_id} diagnostic_error={type(exc).__name__}",
+            flush=True,
+        )
+        raise
+
+
 PROTECTED_SETTINGS = {"init", "VERSION", "server_host", "server_port"}
 
 _refresh_lock = threading.Lock()
