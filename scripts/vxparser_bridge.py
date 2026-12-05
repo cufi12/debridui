@@ -461,6 +461,18 @@ async def _audit_all_live_sources(batch_size=25):
                     f"segment_failed={_live_audit['segment_failed']} errors={_live_audit['errors']}",
                     flush=True,
                 )
+            # Flush in small durable chunks so a free-instance restart cannot
+            # discard the entire in-memory batch before its final POST.
+            if len(batch_results) >= 10 and len(batch_results) % 10 == 0:
+                try:
+                    saved = await asyncio.to_thread(
+                        remote_audit_request, "POST", {"results": batch_results}
+                    )
+                    print(f"[STREAM-AUDIT] durable store checkpoint saved={saved.get('saved', 0)}", flush=True)
+                    batch_results.clear()
+                except Exception as remote_error:
+                    print(f"[STREAM-AUDIT] durable store checkpoint unavailable error={type(remote_error).__name__}", flush=True)
+
             await asyncio.sleep(0.15)
 
         if batch_results:
