@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 const TOKEN_TTL_SECONDS = 365 * 24 * 60 * 60;
 
@@ -54,7 +54,6 @@ type VxParserStreamTarget = {
 };
 
 export function encodeVxParserStreamTarget(target: VxParserStreamTarget): string {
-    const { createCipheriv, createHash, randomBytes } = require("node:crypto") as typeof import("node:crypto");
     const nonce = randomBytes(12);
     const key = createHash("sha256").update(secret()).digest();
     const cipher = createCipheriv("aes-256-gcm", key, nonce);
@@ -67,7 +66,6 @@ export function encodeVxParserStreamTarget(target: VxParserStreamTarget): string
 
 export function decodeVxParserStreamTarget(value: string): VxParserStreamTarget | null {
     try {
-        const { createDecipheriv, createHash } = require("node:crypto") as typeof import("node:crypto");
         const packed = Buffer.from(value, "base64url");
         if (packed.length < 29 || packed.length > 16_384) return null;
         const nonce = packed.subarray(0, 12);
