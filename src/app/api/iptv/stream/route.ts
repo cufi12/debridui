@@ -128,13 +128,14 @@ export async function GET(request: NextRequest) {
 
     try {
         const { response, finalUrl } = await fetchUpstream(initial, request.headers.get("range"), providerHeaders);
+        const contentType = response.headers.get("content-type") || "application/octet-stream";
+        const isPlaylist = /mpegurl|m3u8/i.test(contentType) || /\.m3u8$/i.test(finalUrl.pathname);
+        console.info("[IPTV-PROXY] upstream response", { host: finalUrl.hostname, status: response.status, contentType, playlist: isPlaylist, range: Boolean(request.headers.get("range")) });
         if (!response.ok && response.status !== 206) {
             return new Response("IPTV-Anbieter antwortet mit HTTP " + response.status + ".", {
                 status: response.status,
             });
         }
-        const contentType = response.headers.get("content-type") || "application/octet-stream";
-        const isPlaylist = /mpegurl|m3u8/i.test(contentType) || /\.m3u8$/i.test(finalUrl.pathname);
         const headers = new Headers({
             "Content-Type": contentType,
             "Cache-Control": "no-store",
@@ -148,6 +149,7 @@ export async function GET(request: NextRequest) {
         if (isPlaylist) {
             const text = await response.text();
             if (text.length > 2 * 1024 * 1024) return new Response("HLS-Playlist ist zu gross.", { status: 413 });
+            console.info("[IPTV-PROXY] playlist parsed", { host: finalUrl.hostname, bytes: text.length, lines: text.split(/\\r?\\n/).length, segmentLines: text.split(/\\r?\\n/).filter((line) => line.trim() && !line.trim().startsWith("#")).length });
             const rewritten = text
                 .split(/\r?\n/)
                 .map((line) => {
@@ -176,6 +178,7 @@ export async function GET(request: NextRequest) {
 
         return new Response(response.body, { status: response.status, headers });
     } catch (error) {
+        console.error("[IPTV-PROXY] upstream failed", { host: initial.hostname, errorName: error instanceof Error ? error.name : "unknown", error: error instanceof Error ? error.message : "unknown" });
         const message =
             error instanceof Error && error.name === "TimeoutError"
                 ? "Zeitüberschreitung beim IPTV-Anbieter."
