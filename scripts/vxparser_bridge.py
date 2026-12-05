@@ -100,9 +100,19 @@ async def _wait_for_process(process, label, deadline):
 async def _run_refresh_pipeline(run_id):
     """Run channel DB fill, then playlist generation, never concurrently."""
     global _catalog_ready
-    _catalog_ready = False
-    print("[vxparser] Live-TV endpoints locked until catalog refresh completes", flush=True)
+    had_ready_catalog = _catalog_ready
+    if not had_ready_catalog:
+        print("[vxparser] Live-TV endpoints locked until initial catalog refresh completes", flush=True)
     try:
+        # The audit writes to the same SQLite file as VxParser's DB refresh.
+        # Let its current batch close cleanly before starting the DB writer.
+        audit_task = _audit_task
+        if audit_task is not None and not audit_task.done():
+            print("[STREAM-AUDIT] waiting for active batch before catalog refresh", flush=True)
+            try:
+                await audit_task
+            except Exception as audit_error:
+                print(f"[STREAM-AUDIT] prior batch ended with {type(audit_error).__name__}", flush=True)
         # Process creation stays on the FastAPI event-loop thread; only joins
         # run in a helper thread, avoiding multiprocessing fork-from-thread hazards.
         deadline = time.monotonic() + 20 * 60
@@ -156,9 +166,7 @@ async def _run_refresh_pipeline(run_id):
 
         await asyncio.to_thread(_diagnose_live_api)
 
-        # Launch the complete audit in the background; it does not block API startup.
-        _schedule_live_audit(50)
-
+        # Start the audit only after the refresh lock is released (see finally).
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
     except asyncio.CancelledError:
@@ -170,6 +178,8 @@ async def _run_refresh_pipeline(run_id):
         print(f"[vxparser] Sequential refresh failed: {error}", flush=True)
     finally:
         _refresh_lock.release()
+        if _catalog_ready:
+            asyncio.get_running_loop().call_later(1, _schedule_live_audit, 50)
 
 
 async def _diagnose_live_sources():
@@ -286,8 +296,10 @@ _live_audit = {"status": "idle", "total": 0, "checked": 0, "playable": 0,
 _audit_task = None
 
 def _schedule_live_audit(batch_size=25):
-    """Schedule one bounded audit batch; never run overlapping batches."""
+    """Schedule one bounded audit batch; never overlap refresh DB writers."""
     global _audit_task
+    if _refresh_lock.locked():
+        return False
     if _audit_task is not None and not _audit_task.done():
         return False
     _live_audit["status"] = "running"
