@@ -802,8 +802,8 @@ async def debridui_live_audit_unplayable():
         try:
             rows = connection.execute(
                 "SELECT channel_id FROM vx_live_audit_results "
-                "WHERE status != 'playable' AND attempts >= 3 "
-                "ORDER BY channel_id"
+                "WHERE status IN ('resolve_failed', 'manifest_failed', 'segment_failed') "
+                "AND attempts >= 3 ORDER BY channel_id"
             ).fetchall()
         finally:
             connection.close()
