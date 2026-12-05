@@ -331,7 +331,9 @@ async def _audit_all_live_sources(batch_size=25):
                     status_name, stage, detail = "errors", "resolver_timeout", type(exc).__name__
                     link = None
                 parts = urlsplit(link or "")
-                if not link or parts.scheme not in ("http", "https"):
+                if status_name == "errors" and stage == "resolver_timeout":
+                    pass
+                elif not link or parts.scheme not in ("http", "https"):
                     status_name, stage, detail = "resolve_failed", "resolve", "empty or non-HTTP(S) result"
                 else:
                     current_url = link.split("|", 1)[0]
