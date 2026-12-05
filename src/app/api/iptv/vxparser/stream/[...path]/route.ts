@@ -118,27 +118,28 @@ async function serveUpstream(
     }
 
     const contentType = upstream.headers.get("content-type") || "";
-    const isPlaylist = contentType.toLowerCase().includes("mpegurl") || /\.m3u8(?:$|\?)/i.test(upstream.url || url);
+    const isPlaylist =
+        contentType.toLowerCase().includes("mpegurl") || /\.m3u8(?:$|\?)/i.test(upstream.url || url);
     const candidate = isPlaylist ? await upstream.clone().text() : "";
     if (candidate.trimStart().startsWith("#EXTM3U")) {
         const rewritten = await Promise.all(
             candidate.split(/\r?\n/).map(async (line) => {
-            const trimmed = line.trim();
-            if (!trimmed) return line;
-            if (trimmed.startsWith("#")) {
-                const matches = [...line.matchAll(/URI="([^"]+)"/g)];
-                let result = line;
-                for (const match of matches) {
-                    const reference = match[1];
-                    if (!reference || reference.startsWith("data:")) continue;
-                    const absolute = new URL(reference, upstream.url || url).toString();
-                    const replacement = proxyUrl(request.nextUrl.origin, token, absolute, headers);
-                    result = result.replace(`URI="${reference}"`, `URI="${replacement}"`);
+                const trimmed = line.trim();
+                if (!trimmed) return line;
+                if (trimmed.startsWith("#")) {
+                    const matches = [...line.matchAll(/URI="([^"]+)"/g)];
+                    let result = line;
+                    for (const match of matches) {
+                        const reference = match[1];
+                        if (!reference || reference.startsWith("data:")) continue;
+                        const absolute = new URL(reference, upstream.url || url).toString();
+                        const replacement = proxyUrl(request.nextUrl.origin, token, absolute, headers);
+                        result = result.replace(`URI="${reference}"`, `URI="${replacement}"`);
+                    }
+                    return result;
                 }
-                return result;
-            }
-            const absolute = new URL(trimmed, upstream.url || url).toString();
-            return proxyUrl(request.nextUrl.origin, token, absolute, headers);
+                const absolute = new URL(trimmed, upstream.url || url).toString();
+                return proxyUrl(request.nextUrl.origin, token, absolute, headers);
             })
         );
         console.info("[vxparser] Proxied HLS manifest", { streamId, status: upstream.status });
