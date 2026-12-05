@@ -1,0 +1,64 @@
+name: VXParser resumable live audit
+
+on:
+  schedule:
+    - cron: "37 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vxparser-resumable-live-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Validate audit configuration
+        env:
+          VXPARSER_REFRESH_URL: ${{ secrets.VXPARSER_REFRESH_URL }}
+          VXPARSER_REFRESH_SECRET: ${{ secrets.VXPARSER_REFRESH_SECRET }}
+        run: |
+          test -n "$VXPARSER_REFRESH_URL" || { echo "::error::Missing VXPARSER_REFRESH_URL repository secret"; exit 1; }
+          test -n "$VXPARSER_REFRESH_SECRET" || { echo "::error::Missing VXPARSER_REFRESH_SECRET repository secret"; exit 1; }
+          case "$VXPARSER_REFRESH_URL" in */refresh) ;; *) echo "::error::VXPARSER_REFRESH_URL must end in /refresh"; exit 1 ;; esac
+
+      - name: Process resumable audit batches
+        env:
+          VXPARSER_REFRESH_URL: ${{ secrets.VXPARSER_REFRESH_URL }}
+          VXPARSER_REFRESH_SECRET: ${{ secrets.VXPARSER_REFRESH_SECRET }}
+        run: |
+          audit_url="${VXPARSER_REFRESH_URL%/refresh}/audit"
+          for batch in $(seq 1 110); do
+            start_response="$(curl --fail-with-body --silent --show-error \
+              --connect-timeout 10 --max-time 20 \
+              -X POST "$audit_url" \
+              -H "Authorization: Bearer $VXPARSER_REFRESH_SECRET" \
+              -H "Content-Type: application/json" \
+              -H "Cache-Control: no-store" \
+              --data '{"batchSize":25}')"
+            echo "Batch request $batch: $(printf '%s' "$start_response" | jq -r '.status // "unknown"')"
+
+            for attempt in $(seq 1 30); do
+              status_response="$(curl --fail-with-body --silent --show-error \
+                --connect-timeout 10 --max-time 20 \
+                "$audit_url" \
+                -H "Authorization: Bearer $VXPARSER_REFRESH_SECRET" \
+                -H "Cache-Control: no-store")"
+              status="$(printf '%s' "$status_response" | jq -er '.status')"
+              checked="$(printf '%s' "$status_response" | jq -r '.checked // 0')"
+              total="$(printf '%s' "$status_response" | jq -r '.total // 0')"
+              echo "Audit status: $status ($checked/$total)"
+              case "$status" in
+                completed) echo "Full live audit completed."; exit 0 ;;
+                paused) break ;;
+                running|idle) sleep 10 ;;
+                failed) echo "::error::Live audit failed"; exit 1 ;;
+                *) echo "::error::Unexpected audit status: $status"; exit 1 ;;
+              esac
+            done
+          done
+          echo "Audit remains resumable; next scheduled workflow will continue from SQLite progress."
