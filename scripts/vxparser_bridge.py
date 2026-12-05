@@ -90,7 +90,7 @@ async def _run_refresh_pipeline(run_id):
         await asyncio.to_thread(_diagnose_live_api)
 
         # Launch the complete audit in the background; it does not block API startup.
-        asyncio.create_task(_audit_all_live_sources(), name="vxparser-full-live-audit")
+        _schedule_live_audit(25)
 
         _set_refresh_result(run_id, "succeeded")
         print("[vxparser] Sequential DB + M3U8 refresh completed", flush=True)
@@ -217,7 +217,22 @@ _live_audit = {"status": "idle", "total": 0, "checked": 0, "playable": 0,
                "resolve_failed": 0, "manifest_failed": 0, "segment_failed": 0,
                "errors": 0, "started_at": None, "finished_at": None}
 
-async def _audit_all_live_sources():
+
+_audit_task = None
+
+def _schedule_live_audit(batch_size=25):
+    """Schedule one bounded audit batch; never run overlapping batches."""
+    global _audit_task
+    if _audit_task is not None and not _audit_task.done():
+        return False
+    _audit_task = asyncio.create_task(
+        _audit_all_live_sources(batch_size=batch_size),
+        name="vxparser-live-audit-batch",
+    )
+    return True
+
+
+async def _audit_all_live_sources(batch_size=25):
     """Resume a throttled audit from SQLite; persist each channel result before moving on."""
     from datetime import datetime, timezone
     import requests
@@ -301,13 +316,20 @@ async def _audit_all_live_sources():
             flush=True,
         )
 
+        processed_this_batch = 0
         for (channel_id,) in rows:
             if channel_id in done:
                 continue
+            if processed_this_batch >= batch_size:
+                break
             status_name, stage, detail = "errors", "request", "unknown"
             try:
                 # Resolver is local and quick; keep its SQLite access on the event-loop thread.
-                link = await api.live("debridui", "pass", str(channel_id), "m3u8")
+                try:
+                    link = await api.live("debridui", "pass", str(channel_id), "m3u8")
+                except requests.Timeout as exc:
+                    status_name, stage, detail = "errors", "resolver_timeout", type(exc).__name__
+                    link = None
                 parts = urlsplit(link or "")
                 if not link or parts.scheme not in ("http", "https"):
                     status_name, stage, detail = "resolve_failed", "resolve", "empty or non-HTTP(S) result"
@@ -315,9 +337,14 @@ async def _audit_all_live_sources():
                     current_url = link.split("|", 1)[0]
                     finished_channel = False
                     for depth in range(4):
-                        code, payload, effective_url = await asyncio.to_thread(
-                            fetch_bytes, current_url, "bytes=0-8191", 8192
-                        )
+                        try:
+                            code, payload, effective_url = await asyncio.to_thread(
+                                fetch_bytes, current_url, "bytes=0-8191", 8192
+                            )
+                        except requests.Timeout as exc:
+                            status_name, stage, detail = "errors", "manifest_timeout", type(exc).__name__
+                            finished_channel = True
+                            break
                         if code not in (200, 206) or not payload.lstrip().startswith(b"#EXTM3U"):
                             status_name, stage, detail = "manifest_failed", "manifest", f"HTTP {code}; invalid HLS manifest"
                             finished_channel = True
@@ -338,9 +365,14 @@ async def _audit_all_live_sources():
                             status_name, stage, detail = "segment_failed", "playlist", "master playlist nesting exceeds 3 levels"
                             finished_channel = True
                             break
-                        seg_code, chunk, _ = await asyncio.to_thread(
-                            fetch_bytes, next_url, "bytes=0-1023", 1024
-                        )
+                        try:
+                            seg_code, chunk, _ = await asyncio.to_thread(
+                                fetch_bytes, next_url, "bytes=0-1023", 1024
+                            )
+                        except requests.Timeout as exc:
+                            status_name, stage, detail = "errors", "segment_timeout", type(exc).__name__
+                            finished_channel = True
+                            break
                         if seg_code in (200, 206) and chunk:
                             status_name, stage, detail = "playable", None, None
                         else:
@@ -355,6 +387,7 @@ async def _audit_all_live_sources():
                 status_name, stage, detail = "errors", "exception", f"{type(exc).__name__}: {exc}"
 
             persist(connection, channel_id, status_name, stage, detail)
+            processed_this_batch += 1
             done[channel_id] = (status_name, stage, str(detail or "")[:180])
             _live_audit["checked"] += 1
             _live_audit[status_name] += 1
@@ -374,7 +407,9 @@ async def _audit_all_live_sources():
                 )
             await asyncio.sleep(0.2)
 
-        _live_audit["status"] = "completed"
+        remaining = max(0, len(rows) - len(done))
+        _live_audit["status"] = "completed" if remaining == 0 else "paused"
+        print(f"[STREAM-AUDIT] batch finished processed={processed_this_batch} remaining={remaining}", flush=True)
     except Exception as exc:
         _live_audit["status"] = "failed"
         print(f"[STREAM-AUDIT] failed error={type(exc).__name__}: {exc}", flush=True)
@@ -433,8 +468,8 @@ async def _restore_empty_channel_catalog():
     if count:
         print(f"[vxparser] Live channel catalog already contains {count} HLS channels", flush=True)
         # Resume any incomplete audit after a free-instance sleep/restart.
-        task = asyncio.create_task(_audit_all_live_sources(), name="vxparser-resumed-live-audit")
-        print("[STREAM-AUDIT] startup resume scheduled", flush=True)
+        _schedule_live_audit(25)
+        print("[STREAM-AUDIT] startup batch scheduled", flush=True)
         return
     if not _refresh_lock.acquire(blocking=False):
         print("[vxparser] Initial channel catalog refresh skipped: another refresh is active", flush=True)
@@ -570,6 +605,19 @@ async def debridui_eagle_channels():
         print(f"[vxparser] Eagle catalog read failed: {type(exc).__name__}: {exc}", flush=True)
         raise HTTPException(status_code=503, detail="Eagle-Kanalkatalog ist derzeit nicht lesbar.")
 
+
+
+@app.post("/debridui/audit/run")
+async def debridui_live_audit_run(payload: dict = Body(default={})):
+    """Run one bounded, sequential batch; intended for the authenticated DebridUI automation route."""
+    batch_size = payload.get("batchSize", 25)
+    if type(batch_size) is not int or batch_size < 1 or batch_size > 50:
+        raise HTTPException(status_code=400, detail="batchSize must be between 1 and 50")
+    if _live_audit.get("status") == "completed":
+        return {"success": True, "status": "completed", "checked": _live_audit.get("checked", 0)}
+    scheduled = _schedule_live_audit(batch_size)
+    return {"success": True, "status": "running" if scheduled else "already_running",
+            "batchSize": batch_size}
 
 @app.get("/debridui/audit/status")
 async def debridui_live_audit_status():
