@@ -108,7 +108,7 @@ async function serveUpstream(
     }
 
     const contentType = upstream.headers.get("content-type") || "";
-    const isPlaylist = contentType.toLowerCase().includes("mpegurl") || /\\.m3u8(?:$|\\?)/i.test(upstream.url || url);
+    const isPlaylist = contentType.toLowerCase().includes("mpegurl") || /\.m3u8(?:$|\?)/i.test(upstream.url || url);
     const candidate = isPlaylist ? await upstream.clone().text() : "";
     if (candidate.trimStart().startsWith("#EXTM3U")) {
         const rewritten = await Promise.all(candidate.split(/\r?\n/).map(async (line) => {
