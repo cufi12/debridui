@@ -19,7 +19,7 @@ type IPTVConfig = { playlistUrl?: string; epgUrl?: string };
 
 async function fetchIPTVText(url: string): Promise<string> {
     const isInternalVxParser = url === "/api/iptv/vxparser/playlist";
-    const attempts = isInternalVxParser ? 12 : 1;
+    const attempts = isInternalVxParser ? 36 : 1;
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt < attempts; attempt++) {
@@ -56,7 +56,7 @@ async function fetchIPTVText(url: string): Promise<string> {
             const retryDelayMs =
                 Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
                     ? Math.min(retryAfterSeconds, 30) * 1000
-                    : 15000;
+                    : 5000;
             await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
             continue;
         }
@@ -171,10 +171,8 @@ export default function IPTVPage() {
         ])
             .then(([idbCache, localCache]) => {
                 const cached = idbCache?.url === savedUrl ? idbCache : localCache;
-                // The internal VXParser playlist contains short-lived signed stream URLs.
-                // Always fetch a fresh copy instead of reusing stale browser-cached URLs.
+                // VXParser proxy-capability URLs remain valid for one year. Reuse the parsed list on page visits.
                 if (
-                    savedUrl !== "/api/iptv/vxparser/playlist" &&
                     cached?.url === savedUrl &&
                     Array.isArray(cached.channels) &&
                     cached.channels.length
