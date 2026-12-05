@@ -793,3 +793,25 @@ async def debridui_live_audit_run(payload: dict = Body(default={})):
 async def debridui_live_audit_status():
     """Return aggregate progress only; never expose stream URLs or credentials."""
     return dict(_live_audit)
+
+@app.get("/debridui/audit/unplayable")
+async def debridui_live_audit_unplayable():
+    """Return channel IDs confirmed unavailable after all three audit attempts."""
+    try:
+        connection = sqlite3.connect(common.db1, timeout=5)
+        try:
+            rows = connection.execute(
+                "SELECT channel_id FROM vx_live_audit_results "
+                "WHERE status != 'playable' AND attempts >= 3 "
+                "ORDER BY channel_id"
+            ).fetchall()
+        finally:
+            connection.close()
+        return {"channel_ids": [int(row[0]) for row in rows]}
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return {"channel_ids": []}
+        raise HTTPException(status_code=503, detail="Stream-Prüfergebnisse sind nicht verfügbar.")
+    except Exception as exc:
+        print(f"[STREAM-AUDIT] unplayable list unavailable error={type(exc).__name__}", flush=True)
+        raise HTTPException(status_code=503, detail="Stream-Prüfergebnisse sind nicht verfügbar.")
