@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "artifactType": "nuvio-german-providers-monitor-attempt",
+  "status": "incomplete-upstream-unavailable",
+  "complete": false,
+  "baselineEligible": false,
+  "recordedAt": "2026-12-05T10:15:08+01:00",
+  "previousBaseline": {
+    "path": "tracking/nuvio-german-providers/latest-source.json",
+    "recordedAt": "2026-11-21T10:33:54+01:00",
+    "upstreamCommit": "1114046a836741728ab33d4bb90a2bd1833fbf99",
+    "manifestVersion": "1.0.5",
+    "manifestSha256": "b57afeffb965da6129d937625de59ddfe94fd509a6ad91c31cc7a97bc0a54287",
+    "providerFilesExpected": 20,
+    "providerFilesRetrieved": 20,
+    "deployedManifestVerified": false
+  },
+  "upstreamRetrieval": {
+    "publishedManifestUrl": "https://invalidpandaa.github.io/nuvio-german-providers/manifest.json",
+    "publishedManifestStatus": "unavailable",
+    "publishedManifestError": "Web retrieval returned an inaccessible/internal-error result; no complete manifest bytes obtained.",
+    "githubRepository": "InvalidPandaa/nuvio-german-providers",
+    "githubRepositoryStatus": "not independently revalidated in this run",
+    "manifestRetrieved": false,
+    "providerFilesRetrieved": 0,
+    "providerFilesExpected": null,
+    "complete": false
+  },
+  "upstreamComparison": {
+    "status": "not-performed",
+    "providerIdsCompared": false,
+    "providerPathsCompared": false,
+    "providerSha256Compared": false,
+    "hostsAndUrlPatternsCompared": false,
+    "previousValidSnapshotRetained": true,
+    "latestSourceSnapshotOverwritten": false,
+    "latestPublishedSnapshotCreated": false
+  },
+  "targetProject": {
+    "repository": "cufi12/debridui",
+    "branch": "main",
+    "previousComparedCommit": "fe2dd9c18ca90407087e5310135265085f1d5581",
+    "currentCommit": "2c39e37020ee52d98b014850395b984a77762a85",
+    "currentCommitDate": "2026-12-01T20:23:18Z",
+    "commitsAheadSincePreviousSnapshot": 60,
+    "providerRuntimeOrRepositoryAdapterChanged": false,
+    "changedAreas": [
+      "VXParser sidecar, IPTV proxy and refresh integration",
+      "VXParser source sanitization, compatibility, storage and shutdown helpers",
+      "CI workflows and dependency updates"
+    ],
+    "providerRuntime": {
+      "path": "src/lib/plugins/provider-runtime.ts",
+      "currentBlobSha1": "unchanged from prior snapshot",
+      "finding": "No change in compare range; existing 10-hop redirect cap, per-hop DNS/public IPv4 pinning, request/response/execution/VM limits and QuickJS isolation remain."
+    },
+    "repositoryAdapter": {
+      "path": "src/features/plugins/actions/repositories.ts",
+      "currentBlobSha1": "unchanged from prior snapshot",
+      "finding": "No change in compare range; existing HTTPS allowlist, redirect:error, same-origin and manifest-directory checks remain."
+    },
+    "providerAdapter": {
+      "path": "src/lib/plugins/provider-adapter.ts",
+      "currentBlobSha1": "fc41af56ab0fcc3fcb716ad072897a11e5152947",
+      "finding": "Unchanged from prior snapshot."
+    },
+    "providerStreams": {
+      "path": "src/features/plugins/actions/provider-streams.ts",
+      "currentBlobSha1": "b1b0a4c8cde826305358d2edb5e106aaa0557fc7",
+      "finding": "Unchanged from prior snapshot; still caps provider fanout at 32."
+    },
+    "relevantNewSurface": {
+      "finding": "VXParser sidecar and IPTV proxy routes were added/expanded. They are separate from the Nuvio QuickJS provider runtime. The sidecar code adds bounded request timeouts and sanitizes embedded upstream default s.to account fields before initialization; no Nuvio provider host allowlist was changed.",
+      "observedHostnamesInInspectedSidecar": [
+        "live.tvspielfilm.de",
+        "dezor.net",
+        "kool.to",
+        "vavoo.to",
+        "oha.to",
+        "rokkr.net"
+      ],
+      "caveat": "These are sidecar/EPG/Vavoo resolver references, not verified Nuvio provider endpoints. No credentials, tokens, cookies or signed URLs were inspected or recorded."
+    },
+    "tests": {
+      "providerRuntimeSmoke": "not executed in this run; source inspected only",
+      "ipv4SsrFTest": "not executed in this run; source inspected only",
+      "projectVerify": "not executed in this run",
+      "liveProviderPlayback": "not run"
+    },
+    "pullRequest": {
+      "number": 62,
+      "url": "https://github.com/cufi12/debridui/pull/62",
+      "state": "not revalidated in this run",
+      "note": "Prior attempt recorded PR #62 for provider cap alignment; no new PR warranted by the current compare."
+    }
+  },
+  "safety": {
+    "providerFilesTreatedAsUntrustedData": true,
+    "providerCodeExecuted": false,
+    "secretsStored": false,
+    "tokensOrCookiesStored": false,
+    "queryStringsExcludedFromUrlPatternInventory": true
+  },
+  "nextRunInstruction": "Read latest-source.json first. Retry the published manifest and every referenced provider file. Do not advance the baseline until all bytes have been retrieved and SHA-256 hashed."
+}
