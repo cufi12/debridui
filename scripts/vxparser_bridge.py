@@ -213,7 +213,7 @@ async def _diagnose_live_sources():
 
 
 
-# Full live-playlist audit. Sequential by design to avoid stressing Vavoo.
+# Full live-playlist audit. Resolver calls stay serial; HLS fetches use a small bounded pool.
 _live_audit = {"status": "idle", "total": 0, "checked": 0, "playable": 0,
                "resolve_failed": 0, "manifest_failed": 0, "segment_failed": 0,
                "errors": 0, "started_at": None, "finished_at": None}
@@ -346,22 +346,52 @@ async def _audit_all_live_sources(batch_size=25):
         })
         print(
             f"[STREAM-AUDIT] resumed checked={len(done)}/{len(rows)} "
-            f"remaining={len(rows)-len(done)} concurrency=1 timeout=5s retry_limit=2",
+            f"remaining={len(rows)-len(done)} hls_fetch_concurrency=3 resolver=serial timeout=5s retry_limit=2",
             flush=True,
         )
 
-        processed_this_batch = 0
-        batch_results = []
+        pending_ids = []
         for (channel_id,) in rows:
             previous = done.get(channel_id)
             if previous is not None and channel_id not in retryable:
                 continue
-            if processed_this_batch >= batch_size:
+            if len(pending_ids) >= batch_size:
                 break
+            pending_ids.append(channel_id)
+
+        processed_this_batch = 0
+        batch_results = []
+        flush_lock = asyncio.Lock()
+
+        async def flush_batch_results(force=False):
+            async with flush_lock:
+                if not batch_results or (not force and len(batch_results) < 10):
+                    return True
+                chunk = list(batch_results[:50] if force else batch_results[:10])
+                try:
+                    saved = await asyncio.to_thread(
+                        remote_audit_request, "POST", {"results": chunk}
+                    )
+                    del batch_results[:len(chunk)]
+                    label = "saved" if force else "checkpoint saved"
+                    print(f"[STREAM-AUDIT] durable store {label}={saved.get('saved', 0)}", flush=True)
+                    return True
+                except Exception as remote_error:
+                    print(
+                        f"[STREAM-AUDIT] durable store checkpoint unavailable "
+                        f"error={type(remote_error).__name__}",
+                        flush=True,
+                    )
+                    return False
+
+        async def process_one(channel_id):
+            nonlocal processed_this_batch
+            previous = done.get(channel_id)
             attempt = (previous[3] + 1) if previous else 1
             status_name, stage, detail = "errors", "request", "unknown"
             try:
-                # Resolver is local and quick; keep its SQLite access on the event-loop thread.
+                # Resolver uses VXParser's shared SQLite connection and remains
+                # on the event-loop thread; only independent HLS HTTP reads fan out.
                 try:
                     link = await api.live("debridui", "pass", str(channel_id), "m3u8")
                 except requests.Timeout as exc:
@@ -461,28 +491,28 @@ async def _audit_all_live_sources(batch_size=25):
                     f"segment_failed={_live_audit['segment_failed']} errors={_live_audit['errors']}",
                     flush=True,
                 )
-            # Flush in small durable chunks so a free-instance restart cannot
-            # discard the entire in-memory batch before its final POST.
-            if len(batch_results) >= 10 and len(batch_results) % 10 == 0:
-                try:
-                    saved = await asyncio.to_thread(
-                        remote_audit_request, "POST", {"results": batch_results}
-                    )
-                    print(f"[STREAM-AUDIT] durable store checkpoint saved={saved.get('saved', 0)}", flush=True)
-                    batch_results.clear()
-                except Exception as remote_error:
-                    print(f"[STREAM-AUDIT] durable store checkpoint unavailable error={type(remote_error).__name__}", flush=True)
-
+            if len(batch_results) >= 10:
+                await flush_batch_results()
             await asyncio.sleep(0.15)
 
-        if batch_results:
-            try:
-                saved = await asyncio.to_thread(
-                    remote_audit_request, "POST", {"results": batch_results}
-                )
-                print(f"[STREAM-AUDIT] durable store saved={saved.get('saved', 0)}", flush=True)
-            except Exception as remote_error:
-                print(f"[STREAM-AUDIT] durable store write unavailable error={type(remote_error).__name__}", flush=True)
+        queue = asyncio.Queue()
+        for channel_id in pending_ids:
+            queue.put_nowait(channel_id)
+
+        async def audit_worker():
+            while not queue.empty():
+                try:
+                    channel_id = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
+                try:
+                    await process_one(channel_id)
+                finally:
+                    queue.task_done()
+
+        worker_count = min(3, len(pending_ids))
+        await asyncio.gather(*(audit_worker() for _ in range(worker_count)))
+        await flush_batch_results(force=True)
 
         pending = {
             channel_id for (channel_id,) in rows
