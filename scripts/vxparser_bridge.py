@@ -293,7 +293,8 @@ async def _audit_all_live_sources(batch_size=25):
         secret = os.environ.get("VXPARSER_REFRESH_SECRET")
         if not secret:
             return None
-        endpoint = "http://127.0.0.1:3000/api/iptv/vxparser/audit/results"
+        app_port = os.environ.get("PORT", "3000")
+        endpoint = f"http://127.0.0.1:{app_port}/api/iptv/vxparser/audit/results"
         headers = {"Authorization": f"Bearer {secret}"}
         response = requests.request(method, endpoint, headers=headers, json=payload, timeout=(3, 15))
         response.raise_for_status()
