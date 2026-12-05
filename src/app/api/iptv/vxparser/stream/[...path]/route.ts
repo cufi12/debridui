@@ -21,7 +21,7 @@ function isPrivateAddress(address: string): boolean {
             (a === 100 && b >= 64 && b <= 127)
         );
     }
-    const mappedIpv4 = value.match(/^::ffff:(\\d+\\.\\d+\\.\\d+\\.\\d+)$/);
+    const mappedIpv4 = value.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
     if (mappedIpv4) return isPrivateAddress(mappedIpv4[1]);
     if (isIP(value) === 6) {
         return (
