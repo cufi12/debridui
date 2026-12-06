@@ -6,6 +6,7 @@ export type IPTVChannel = {
     logo?: string;
     tvgId?: string;
     countryCode?: string;
+    language?: string;
 };
 
 export function parseM3U(source: string): IPTVChannel[] {
@@ -46,6 +47,7 @@ export function parseM3U(source: string): IPTVChannel[] {
             logo: attr("tvg-logo"),
             tvgId: attr("tvg-id"),
             countryCode: attr("tvg-country") || attr("country") || attr("tvg-country-code"),
+            language: attr("tvg-language") || attr("tvg-lang") || attr("language"),
         });
         metadata = "";
         explicitGroup = "";
