@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Android 11+ hides installed apps from resolveActivity unless declared. -->
+    <queries>
+        <package android:name="org.videolan.vlc" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
