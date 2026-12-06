@@ -159,8 +159,7 @@ export async function GET(request: NextRequest) {
                 host: finalUrl.hostname,
                 bytes: text.length,
                 lines: text.split(/\r?\n/).length,
-                segmentLines: text.split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith("#"))
-                    .length,
+                segmentLines: text.split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith("#")).length,
             });
             const rewritten = text
                 .split(/\r?\n/)
