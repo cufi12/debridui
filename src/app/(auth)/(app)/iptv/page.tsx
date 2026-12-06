@@ -287,7 +287,7 @@ export default function IPTVPage() {
             if (!groups.has(providerGroup)) groups.set(providerGroup, []);
             groups.get(providerGroup)?.push(channel);
         }
-        const languageOrder = new Map(CHANNEL_LANGUAGE_LABELS.map((label, index) => [label.name, index]));
+        const languageOrder = new Map<string, number>(CHANNEL_LANGUAGE_LABELS.map((label, index) => [label.name, index]));
         return Array.from(groups.entries())
             .filter(([, items]) => items.length > 0)
             .map(([name, items]) => [
