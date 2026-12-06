@@ -30,9 +30,8 @@ export function parseM3U(source: string): IPTVChannel[] {
         }
         if (line.startsWith("#") || !/^https?:\/\//i.test(line)) continue;
 
+        const name = metadata.match(/,(.*)$/)?.[1]?.trim() || new URL(line).hostname;
         const attr = (key: string) => metadata.match(new RegExp(`(?:^|\\s)${key}="([^"]*)"`, "i"))?.[1];
-        // Prefer the provider's canonical tvg-name; text after the comma may be a display alias.
-        const name = attr("tvg-name")?.trim() || metadata.match(/,(.*)$/)?.[1]?.trim() || new URL(line).hostname;
         const group = attr("group-title") || attr("tvg-group") || explicitGroup || "Weitere Sender";
         const occurrence = (urlOccurrences.get(line) || 0) + 1;
         urlOccurrences.set(line, occurrence);
