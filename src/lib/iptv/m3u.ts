@@ -27,10 +27,10 @@ export function parseM3U(source: string): IPTVChannel[] {
             explicitGroup = line.slice(8).trim();
             continue;
         }
-        if (line.startsWith("#") || !/^https?:\\/\\//i.test(line)) continue;
+        if (line.startsWith("#") || !/^https?:\/\//i.test(line)) continue;
 
         const name = metadata.match(/,(.*)$/)?.[1]?.trim() || new URL(line).hostname;
-        const attr = (key: string) => metadata.match(new RegExp(`(?:^|\\\\s)${key}="([^"]*)"`, "i"))?.[1];
+        const attr = (key: string) => metadata.match(new RegExp(`(?:^|\\s)${key}="([^"]*)"`, "i"))?.[1];
         const group = attr("group-title") || attr("tvg-group") || explicitGroup || "Weitere Sender";
         const occurrence = (urlOccurrences.get(line) || 0) + 1;
         urlOccurrences.set(line, occurrence);
