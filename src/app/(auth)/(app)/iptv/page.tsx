@@ -79,7 +79,7 @@ function getNowNext(channel: IPTVChannel, programs: XMLTVProgram[]) {
 }
 
 const CHANNEL_LANGUAGE_LABELS = [
-    { name: "Albanisch", terms: ["alban", "shqip", "albania"], codes: ["AL", "ALB"] },
+    // Kosovo-origin channels are commonly Albanian-language; North Macedonia is only\n    // classified when the channel/group itself explicitly identifies Albanian or Shqip.\n    { name: "Albanisch", terms: ["alban", "shqip", "albania", "kosovo", "kosova"], codes: ["AL", "ALB", "XK", "XKX"] },
     { name: "German", terms: ["german", "deutsch", "germany", "deu", "deutschland"], codes: ["DE", "DEU"] },
     { name: "Schweiz", terms: ["schweiz", "swiss", "suisse", "svizzera", "switzerland"], codes: ["CH", "CHE"] },
     { name: "Türkisch", terms: ["turk", "türk", "turkiye", "türkiye"], codes: [] },
