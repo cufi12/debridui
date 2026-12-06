@@ -275,37 +275,15 @@ export default function IPTVPage() {
         });
     }, [channels, filter, favorites, channelSearch]);
     const groupedChannels = useMemo(() => {
+        // Preserve the provider's original group titles, channel order and inter-group order.
+        // The language filter/search only selects a subset; it never renames or re-sorts groups.
         const groups = new Map<string, IPTVChannel[]>();
-        for (const label of CHANNEL_LANGUAGE_LABELS) groups.set(label.name, []);
         for (const channel of visible) {
-            const language = classifyChannelLanguage(channel);
-            if (language) {
-                groups.get(language)?.push(channel);
-                continue;
-            }
             const providerGroup = (channel.group || "").trim() || "Weitere Sender";
             if (!groups.has(providerGroup)) groups.set(providerGroup, []);
-            groups.get(providerGroup)?.push(channel);
+            groups.get(providerGroup)!.push(channel);
         }
-        const languageOrder = new Map<string, number>(CHANNEL_LANGUAGE_LABELS.map((label, index) => [label.name, index]));
-        return Array.from(groups.entries())
-            .filter(([, items]) => items.length > 0)
-            .map(([name, items]) => [
-                name,
-                [...items].sort((a, b) =>
-                    a.name.localeCompare(b.name, "de", { numeric: true, sensitivity: "base" })
-                ),
-            ] as [string, IPTVChannel[]])
-            .sort(([a], [b]) => {
-                const aLanguage = languageOrder.get(a);
-                const bLanguage = languageOrder.get(b);
-                if (aLanguage !== undefined || bLanguage !== undefined) {
-                    if (aLanguage === undefined) return 1;
-                    if (bLanguage === undefined) return -1;
-                    return aLanguage - bLanguage;
-                }
-                return a.localeCompare(b, "de", { numeric: true, sensitivity: "base" });
-            });
+        return Array.from(groups.entries());
     }, [visible]);
 
     function saveConfig(nextPlaylist = playlistUrl, nextEpg = epgUrl) {
