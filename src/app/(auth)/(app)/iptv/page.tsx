@@ -79,7 +79,8 @@ function getNowNext(channel: IPTVChannel, programs: XMLTVProgram[]) {
 }
 
 const CHANNEL_LANGUAGE_LABELS = [
-    // Kosovo-origin channels are commonly Albanian-language; North Macedonia is only\n    // classified when the channel/group itself explicitly identifies Albanian or Shqip.\n    { name: "Albanisch", terms: ["alban", "shqip", "albania", "kosovo", "kosova"], codes: ["AL", "ALB", "XK", "XKX"] },
+    // Kosovo is a useful regional hint; North Macedonia requires explicit Albanian language metadata.
+    { name: "Albanisch", terms: ["alban", "shqip", "albania", "kosovo", "kosova"], codes: ["AL", "ALB", "XK", "XKX"] },
     { name: "German", terms: ["german", "deutsch", "germany", "deu", "deutschland"], codes: ["DE", "DEU"] },
     { name: "Schweiz", terms: ["schweiz", "swiss", "suisse", "svizzera", "switzerland"], codes: ["CH", "CHE"] },
     { name: "Türkisch", terms: ["turk", "türk", "turkiye", "türkiye"], codes: [] },
@@ -88,9 +89,13 @@ const CHANNEL_LANGUAGE_LABELS = [
 function classifyChannelLanguage(channel: IPTVChannel): string | null {
     const groupValue = (channel.group || "").trim().toLocaleUpperCase("de");
     const groupCode = groupValue.match(/(?:^|[^A-Z0-9])(ALB?|DEU?|CH)(?=$|[^A-Z0-9])/)?.[1];
-    const searchable = [channel.group, channel.name, channel.tvgId || "", channel.countryCode || ""]
+    const languageValue = (channel.language || "").trim().toLocaleLowerCase("de");
+    const explicitAlbanianLanguage = /alban|shqip/.test(languageValue);
+    const searchable = [channel.group, channel.name, channel.tvgId || "", channel.countryCode || "", languageValue]
         .join(" ")
         .toLocaleLowerCase("de");
+    // MK alone is not a language signal: only explicit Albanian/ Shqip metadata qualifies.
+    if (explicitAlbanianLanguage) return "Albanisch";
     const countryCode = (channel.countryCode || "").trim().toUpperCase();
     const explicitCode = CHANNEL_LANGUAGE_LABELS.find((label) => label.codes.includes(countryCode as never));
     if (explicitCode) return explicitCode.name;
@@ -109,7 +114,7 @@ function classifyChannelLanguage(channel: IPTVChannel): string | null {
 
 function requestedChannelLanguage(query: string): string | null {
     const normalized = query.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    if (/alban|shqip/.test(normalized)) return "Albanisch";
+    if (/alban|shqip|kosovo|kosova/.test(normalized)) return "Albanisch";
     if (/german|deutsch|germany|deu/.test(normalized)) return "German";
     if (/schweiz|swiss|suisse|svizzera|switzerland/.test(normalized)) return "Schweiz";
     if (/turk|turkiye/.test(normalized)) return "Türkisch";
