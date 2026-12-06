@@ -100,11 +100,11 @@ function classifyChannelLanguage(channel: IPTVChannel): string | null {
     if (groupMatch) return groupMatch.name;
     const hasCountryCode = (code: string) =>
         new RegExp(`(^|[^a-z0-9])${code.toLowerCase()}([^a-z0-9]|$)`).test(searchable);
-    return CHANNEL_LANGUAGE_LABELS.find(
-        (label) =>
-            label.terms.some((term) => searchable.includes(term)) ||
-            label.codes.some(hasCountryCode)
-    )?.name ?? null;
+    return (
+        CHANNEL_LANGUAGE_LABELS.find(
+            (label) => label.terms.some((term) => searchable.includes(term)) || label.codes.some(hasCountryCode)
+        )?.name ?? null
+    );
 }
 
 function requestedChannelLanguage(query: string): string | null {
