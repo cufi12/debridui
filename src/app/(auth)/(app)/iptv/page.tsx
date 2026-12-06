@@ -287,7 +287,25 @@ export default function IPTVPage() {
             if (!groups.has(providerGroup)) groups.set(providerGroup, []);
             groups.get(providerGroup)?.push(channel);
         }
-        return Array.from(groups.entries()).filter(([, items]) => items.length > 0);
+        const languageOrder = new Map(CHANNEL_LANGUAGE_LABELS.map((label, index) => [label.name, index]));
+        return Array.from(groups.entries())
+            .filter(([, items]) => items.length > 0)
+            .map(([name, items]) => [
+                name,
+                [...items].sort((a, b) =>
+                    a.name.localeCompare(b.name, "de", { numeric: true, sensitivity: "base" })
+                ),
+            ] as [string, IPTVChannel[]])
+            .sort(([a], [b]) => {
+                const aLanguage = languageOrder.get(a);
+                const bLanguage = languageOrder.get(b);
+                if (aLanguage !== undefined || bLanguage !== undefined) {
+                    if (aLanguage === undefined) return 1;
+                    if (bLanguage === undefined) return -1;
+                    return aLanguage - bLanguage;
+                }
+                return a.localeCompare(b, "de", { numeric: true, sensitivity: "base" });
+            });
     }, [visible]);
 
     function saveConfig(nextPlaylist = playlistUrl, nextEpg = epgUrl) {
