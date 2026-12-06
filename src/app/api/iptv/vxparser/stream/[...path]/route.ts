@@ -84,12 +84,14 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
                 "User-Agent": "okhttp/4.11.0",
                 Referer: "https://vavoo.to/",
             };
-            const proxyUrl = new URL("/api/iptv/stream", request.nextUrl.origin);
+            const appPort = process.env.PORT || "3000";
+            const proxyUrl = new URL("/api/iptv/stream", `http://127.0.0.1:${appPort}`);
             proxyUrl.searchParams.set("url", target.toString());
             proxyUrl.searchParams.set("headers", JSON.stringify(providerHeaders));
-            // Resolve the provider playlist server-side instead of returning another
-            // HTTP redirect to the IPTV player. Some Android players reject or mishandle
-            // this second API hop, which surfaces as an unreadable media-file error.
+            // Resolve the provider playlist through the local Next.js listener. Calling
+            // request.nextUrl.origin here makes the container call its own public Render
+            // HTTPS endpoint, which can fail during TLS handshakes. Loopback avoids that
+            // external TLS hop while preserving the shared SSRF checks and HLS rewriting.
             const proxied = await fetch(proxyUrl, {
                 cache: "no-store",
                 redirect: "manual",
