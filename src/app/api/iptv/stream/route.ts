@@ -126,6 +126,7 @@ export async function GET(request: NextRequest) {
         );
     }
 
+    const requestStartedAt = Date.now();
     try {
         const { response, finalUrl } = await fetchUpstream(initial, request.headers.get("range"), providerHeaders);
         const contentType = response.headers.get("content-type") || "application/octet-stream";
@@ -136,6 +137,7 @@ export async function GET(request: NextRequest) {
             contentType,
             playlist: isPlaylist,
             range: Boolean(request.headers.get("range")),
+            elapsedMs: Date.now() - requestStartedAt,
         });
         if (!response.ok && response.status !== 206) {
             return new Response("IPTV-Anbieter antwortet mit HTTP " + response.status + ".", {
@@ -193,6 +195,7 @@ export async function GET(request: NextRequest) {
             host: initial.hostname,
             errorName: error instanceof Error ? error.name : "unknown",
             error: error instanceof Error ? error.message : "unknown",
+            elapsedMs: Date.now() - requestStartedAt,
         });
         const message =
             error instanceof Error && error.name === "TimeoutError"
