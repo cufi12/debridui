@@ -426,7 +426,9 @@ export default function IPTVPage() {
 
     function openInVlc(channel: IPTVChannel) {
         const target = new URL(channel.url);
-        const intent = `intent://${target.host}${target.pathname}${target.search}#Intent;scheme=${target.protocol.slice(0, -1)};package=org.videolan.vlc;type=video/*;S.browser_fallback_url=${encodeURIComponent(target.toString())};end`;
+        // Let VLC detect the actual HLS MIME type from the response. Forcing
+        // video/* here can make Android launch VLC and immediately close it.
+        const intent = `intent://${target.host}${target.pathname}${target.search}#Intent;scheme=${target.protocol.slice(0, -1)};package=org.videolan.vlc;S.browser_fallback_url=${encodeURIComponent(target.toString())};end`;
         window.location.href = intent;
     }
 
