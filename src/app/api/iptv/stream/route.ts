@@ -200,8 +200,10 @@ export async function GET(request: NextRequest) {
                 : error instanceof Error
                   ? error.message
                   : "Der IPTV-Stream konnte nicht geladen werden.";
+        // Preserve gateway-timeout semantics so clients and logs can distinguish
+        // an upstream timeout from an upstream HTTP failure.
         return new Response(message, {
-            status: 502,
+            status: error instanceof Error && error.name === "TimeoutError" ? 504 : 502,
             headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
         });
     }
