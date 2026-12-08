@@ -1,6 +1,6 @@
 "use client";
 
-import { get as idbGet, set as idbSet } from "idb-keyval";
+import { del as idbDel, get as idbGet, set as idbSet } from "idb-keyval";
 import { CalendarDays, Heart, Play, RefreshCw, Tv, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
@@ -143,14 +143,16 @@ export default function IPTVPage() {
     useEffect(() => {
         try {
             const config = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") as IPTVConfig;
-            const legacyPlaylist = config.playlistUrl === "/api/iptv/playlist";
-            const initialPlaylist =
-                !config.playlistUrl || legacyPlaylist ? "/api/iptv/vxparser/playlist" : config.playlistUrl;
+            const internalPlaylist =
+                config.playlistUrl === "/api/iptv/playlist" ||
+                config.playlistUrl === "/api/iptv/vxparser/playlist";
+            // Never silently restore the built-in provider playlist. A fresh setup starts empty.
+            const initialPlaylist = internalPlaylist ? "" : config.playlistUrl || "";
             setPlaylistUrl(initialPlaylist);
             setEpgUrl(config.epgUrl || "");
             autoLoadUrlRef.current = initialPlaylist;
-            if (legacyPlaylist || !config.playlistUrl) {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, playlistUrl: initialPlaylist }));
+            if (internalPlaylist) {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, playlistUrl: "" }));
             }
             const localCache = JSON.parse(localStorage.getItem(PLAYLIST_CACHE_KEY) || "null") as {
                 url?: string;
@@ -285,6 +287,31 @@ export default function IPTVPage() {
         }
         return Array.from(groups.entries());
     }, [visible]);
+
+    async function resetIptvSetup() {
+        // This reset is limited to this browser. It does not touch VXParser's server database/files.
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(FAVORITES_KEY);
+        localStorage.removeItem(PLAYLIST_CACHE_KEY);
+        localStorage.removeItem(EPG_CACHE_KEY);
+        await Promise.all([
+            idbDel(PLAYLIST_CACHE_KEY).catch(() => undefined),
+            idbDel(EPG_CACHE_KEY).catch(() => undefined),
+        ]);
+        setPlaylistUrl("");
+        setEpgUrl("");
+        setChannels([]);
+        setPrograms([]);
+        setFavorites([]);
+        setSelected(null);
+        setFilter("Alle");
+        setChannelSearch("");
+        setExpandedGroups({});
+        setError("");
+        setEpgMessage("");
+        setEpgCacheSaved(false);
+        setShowSettings(false);
+    }
 
     function saveConfig(nextPlaylist = playlistUrl, nextEpg = epgUrl) {
         const current = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") as IPTVConfig;
@@ -473,10 +500,14 @@ export default function IPTVPage() {
     return (
         <div className="mx-auto w-full max-w-6xl space-y-4 pb-16">
             <PageHeader icon={Tv} title="IPTV" description="Live-TV aus deiner M3U-Playlist" />
-            <p className="text-xs text-muted-foreground">
-                Standardmässig wird die lokale Vavoo-/VXParser-Playlist geladen. Die Sender und Provider-Gruppen stammen
-                aus deiner VXParser-Datenbank. Eigene autorisierte M3U-Quellen kannst du weiterhin eintragen.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                    Verbinde eine eigene, autorisierte M3U-Playlist. Ohne gespeicherte Playlist startet die Seite leer.
+                </p>
+                <Button size="sm" variant="outline" onClick={() => void resetIptvSetup()}>
+                    IPTV neu einrichten
+                </Button>
+            </div>
             {!channels.length && (
                 <section className="rounded-lg border border-border/60 p-4 space-y-3">
                     <h2 className="font-medium">Playlist verbinden</h2>
