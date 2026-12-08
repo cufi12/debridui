@@ -10,7 +10,7 @@ export type IPTVChannel = {
 };
 
 export function parseM3U(source: string): IPTVChannel[] {
-    const lines = source.replace(/^\\uFEFF/, "").split(/\\r?\\n/);
+    const lines = source.replace(/^\uFEFF/, "").split(/\r?\n/);
     const channels: IPTVChannel[] = [];
     const urlOccurrences = new Map<string, number>();
     let metadata = "";
