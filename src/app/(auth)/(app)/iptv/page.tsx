@@ -143,15 +143,19 @@ export default function IPTVPage() {
     useEffect(() => {
         try {
             const config = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") as IPTVConfig;
-            const internalPlaylist =
+            const legacyInternalPlaylist =
                 config.playlistUrl === "/api/iptv/playlist" ||
                 config.playlistUrl === "/api/iptv/vxparser/playlist";
-            // Never silently restore the built-in provider playlist. A fresh setup starts empty.
-            const initialPlaylist = internalPlaylist ? "" : config.playlistUrl || "";
+            const authorizedInternalPlaylist = "/api/iptv/authorized-playlist";
+            // Prefer the explicitly configured authorized source; otherwise try the server-configured source.
+            const initialPlaylist = legacyInternalPlaylist
+                ? authorizedInternalPlaylist
+                : config.playlistUrl || authorizedInternalPlaylist;
+            const internalPlaylist = initialPlaylist === authorizedInternalPlaylist;
             setPlaylistUrl(initialPlaylist);
             setEpgUrl(config.epgUrl || "");
             autoLoadUrlRef.current = initialPlaylist;
-            if (internalPlaylist) {
+            if (legacyInternalPlaylist) {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, playlistUrl: "" }));
             }
             const localCache = JSON.parse(localStorage.getItem(PLAYLIST_CACHE_KEY) || "null") as {
@@ -322,7 +326,8 @@ export default function IPTVPage() {
         if (
             !/^https?:\/\//i.test(playlistUrl.trim()) &&
             playlistUrl.trim() !== "/api/iptv/playlist" &&
-            playlistUrl.trim() !== "/api/iptv/vxparser/playlist"
+            playlistUrl.trim() !== "/api/iptv/vxparser/playlist" &&
+            playlistUrl.trim() !== "/api/iptv/authorized-playlist"
         ) {
             setError("Bitte eine gültige M3U-URL eingeben.");
             return;
