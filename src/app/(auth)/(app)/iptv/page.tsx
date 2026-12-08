@@ -159,8 +159,8 @@ export default function IPTVPage() {
                 channels?: IPTVChannel[];
             } | null;
             if (
-                initialPlaylist !== "/api/iptv/vxparser/playlist" &&
-                !legacyPlaylist &&
+                initialPlaylist &&
+                !internalPlaylist &&
                 localCache?.url === initialPlaylist &&
                 Array.isArray(localCache?.channels) &&
                 localCache.channels.length
