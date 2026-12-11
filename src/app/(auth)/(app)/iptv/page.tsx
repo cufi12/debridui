@@ -347,17 +347,17 @@ export default function IPTVPage() {
             }
             server.search = "";
             server.hash = "";
-            if (/\\/(?:get|player_api)\\.php$/i.test(server.pathname)) {
-                server.pathname = server.pathname.replace(/(?:get|player_api)\\.php$/i, "get.php");
+            if (/\/(?:get|player_api)\.php$/i.test(server.pathname)) {
+                server.pathname = server.pathname.replace(/(?:get|player_api)\.php$/i, "get.php");
             } else {
-                server.pathname = server.pathname.replace(/\\/+$/, "") + "/get.php";
+                server.pathname = server.pathname.replace(/\/+$/, "") + "/get.php";
             }
             server.searchParams.set("username", xtreamUsername.trim());
             server.searchParams.set("password", xtreamPassword);
             server.searchParams.set("type", "m3u_plus");
             server.searchParams.set("output", "m3u8");
             const epg = new URL(server.toString());
-            epg.pathname = epg.pathname.replace(/get\\.php$/i, "xmltv.php");
+            epg.pathname = epg.pathname.replace(/get\.php$/i, "xmltv.php");
             epg.searchParams.delete("type");
             epg.searchParams.delete("output");
             setPlaylistUrl("");
