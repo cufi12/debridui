@@ -124,6 +124,9 @@ function requestedChannelLanguage(query: string): string | null {
 export default function IPTVPage() {
     const [playlistUrl, setPlaylistUrl] = useState("");
     const [epgUrl, setEpgUrl] = useState("");
+    const [xtreamServer, setXtreamServer] = useState("");
+    const [xtreamUsername, setXtreamUsername] = useState("");
+    const [xtreamPassword, setXtreamPassword] = useState("");
     const [channels, setChannels] = useState<IPTVChannel[]>([]);
     const [programs, setPrograms] = useState<XMLTVProgram[]>([]);
     const [favorites, setFavorites] = useState<string[]>([]);
@@ -304,19 +307,21 @@ export default function IPTVPage() {
         setError("");
         setSelected(null);
         try {
-            const source = await fetchIPTVText(playlistUrl.trim());
+            const source = await fetchIPTVText(requestedUrl);
             const parsed = parseM3U(source);
             if (!parsed.length) throw new Error("Keine Sender gefunden. Bitte M3U-Format und URL prüfen.");
             setChannels(parsed);
-            void idbSet(PLAYLIST_CACHE_KEY, { url: playlistUrl.trim(), channels: parsed });
-            try {
-                localStorage.setItem(PLAYLIST_CACHE_KEY, JSON.stringify({ url: playlistUrl.trim(), channels: parsed }));
-            } catch {
-                /* IndexedDB remains the durable cache. */
+            if (persist) {
+                void idbSet(PLAYLIST_CACHE_KEY, { url: requestedUrl, channels: parsed });
+                try {
+                    localStorage.setItem(PLAYLIST_CACHE_KEY, JSON.stringify({ url: requestedUrl, channels: parsed }));
+                } catch {
+                    /* IndexedDB remains the durable cache. */
+                }
             }
             const embeddedEpg = source.match(/(?:url-tvg|x-tvg-url)="([^"]+)"/i)?.[1];
             if (embeddedEpg && !epgUrl) setEpgUrl(embeddedEpg);
-            saveConfig(playlistUrl.trim(), epgUrl || embeddedEpg || "");
+            if (persist) saveConfig(requestedUrl, epgUrl || embeddedEpg || "");
         } catch (cause) {
             setError(
                 cause instanceof Error
@@ -325,6 +330,42 @@ export default function IPTVPage() {
             );
         } finally {
             setLoading(false);
+        }
+    }
+
+    async function loadXtream() {
+        try {
+            const rawServer = xtreamServer.trim();
+            if (!rawServer || !xtreamUsername.trim() || !xtreamPassword) {
+                setError("Bitte Serveradresse, Benutzername und Passwort eingeben.");
+                return;
+            }
+            const server = new URL(rawServer.includes("://") ? rawServer : "https://" + rawServer);
+            if (!["http:", "https:"].includes(server.protocol) || server.username || server.password) {
+                throw new Error("Bitte eine gültige öffentliche HTTP- oder HTTPS-Serveradresse ohne Zugangsdaten eingeben.");
+            }
+            server.search = "";
+            server.hash = "";
+            if (/\\/(?:get|player_api)\\.php$/i.test(server.pathname)) {
+                server.pathname = server.pathname.replace(/(?:get|player_api)\\.php$/i, "get.php");
+            } else {
+                server.pathname = server.pathname.replace(/\\/+$/, "") + "/get.php";
+            }
+            server.searchParams.set("username", xtreamUsername.trim());
+            server.searchParams.set("password", xtreamPassword);
+            server.searchParams.set("type", "m3u_plus");
+            server.searchParams.set("output", "m3u8");
+            const epg = new URL(server.toString());
+            epg.pathname = epg.pathname.replace(/get\\.php$/i, "xmltv.php");
+            epg.searchParams.delete("type");
+            epg.searchParams.delete("output");
+            setPlaylistUrl("");
+            setEpgUrl(epg.toString());
+            // Do not write Xtream credentials or credential-bearing URLs to localStorage/IndexedDB.
+            await loadPlaylist(server.toString(), false);
+            setXtreamPassword("");
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "Xtream-Verbindung konnte nicht vorbereitet werden.");
         }
     }
 
@@ -474,8 +515,8 @@ export default function IPTVPage() {
         <div className="mx-auto w-full max-w-6xl space-y-4 pb-16">
             <PageHeader icon={Tv} title="IPTV" description="Live-TV aus deiner M3U-Playlist" />
             <p className="text-xs text-muted-foreground">
-                Standardmässig wird die lokale Vavoo-/VXParser-Playlist geladen. Die Sender und Provider-Gruppen stammen
-                aus deiner VXParser-Datenbank. Eigene autorisierte M3U-Quellen kannst du weiterhin eintragen.
+                Verbinde eine eigene autorisierte M3U- oder Xtream-Quelle. Zugangsdaten für Xtream werden nur für diesen
+                Abruf im Arbeitsspeicher verwendet und nicht im Browser gespeichert.
             </p>
             {!channels.length && (
                 <section className="rounded-lg border border-border/60 p-4 space-y-3">
@@ -483,6 +524,36 @@ export default function IPTVPage() {
                     <p className="text-sm text-muted-foreground">
                         Playlist- und EPG-Adressen werden nur lokal in diesem Browser gespeichert.
                     </p>
+                    <div className="space-y-2 rounded-md border border-border/60 p-3">
+                        <h3 className="text-sm font-medium">Xtream-Login</h3>
+                        <Input
+                            type="url"
+                            value={xtreamServer}
+                            onChange={(event) => setXtreamServer(event.target.value)}
+                            placeholder="Serveradresse, z. B. https://anbieter.example:port"
+                            aria-label="Xtream-Serveradresse"
+                        />
+                        <Input
+                            value={xtreamUsername}
+                            onChange={(event) => setXtreamUsername(event.target.value)}
+                            placeholder="Benutzername"
+                            aria-label="Xtream-Benutzername"
+                            autoComplete="username"
+                        />
+                        <Input
+                            type="password"
+                            value={xtreamPassword}
+                            onChange={(event) => setXtreamPassword(event.target.value)}
+                            placeholder="Passwort"
+                            aria-label="Xtream-Passwort"
+                            autoComplete="current-password"
+                        />
+                        <Button onClick={loadXtream} disabled={loading || !xtreamServer.trim() || !xtreamUsername.trim() || !xtreamPassword} className="w-full">
+                            <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />{" "}
+                            {loading ? "Verbindet…" : "Mit Xtream verbinden"}
+                        </Button>
+                    </div>
+                    <div className="text-center text-xs text-muted-foreground">oder M3U-URL verwenden</div>
                     <Input
                         type="url"
                         value={playlistUrl}
