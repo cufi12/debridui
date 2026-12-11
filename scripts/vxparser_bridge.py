@@ -831,6 +831,67 @@ async def debridui_refresh(payload: dict = Body(...)):
     return {"success": True, "runId": run_id, "status": "started"}
 
 
+@app.get("/debridui/catalog/stats")
+async def debridui_catalog_stats():
+    """Read-only aggregate catalog report; never returns stream URLs, logos or credentials."""
+    connection = None
+    try:
+        connection = sqlite3.connect(common.db1, timeout=5)
+        connection.row_factory = sqlite3.Row
+        columns = [row["name"] for row in connection.execute("PRAGMA table_info(channel)").fetchall()]
+        by_lower = {name.lower(): name for name in columns}
+
+        def pick(*names):
+            return next((by_lower[name] for name in names if name in by_lower), None)
+
+        def quote(name):
+            return '"' + name.replace('"', '""') + '"'
+
+        total = connection.execute("SELECT COUNT(*) FROM channel").fetchone()[0]
+        hls_col = pick("hls")
+        url_col = pick("url")
+        epg_col = pick("epg_channel_id", "epg_id", "tvg_id", "epg")
+        name_col = pick("name", "title")
+        group_col = pick("grp", "group", "category", "category_name")
+        country_col = pick("country")
+
+        def populated_count(column):
+            if not column:
+                return None
+            return connection.execute(
+                "SELECT COUNT(*) FROM channel WHERE " + quote(column) +
+                " IS NOT NULL AND TRIM(CAST(" + quote(column) + " AS TEXT)) != ''"
+            ).fetchone()[0]
+
+        def distribution(column):
+            if not column:
+                return []
+            rows = connection.execute(
+                "SELECT COALESCE(NULLIF(TRIM(CAST(" + quote(column) +
+                " AS TEXT)), ''), '(leer)') AS label, COUNT(*) AS amount "
+                "FROM channel GROUP BY label ORDER BY amount DESC, label ASC LIMIT 30"
+            ).fetchall()
+            return [{"name": row["label"], "count": row["amount"]} for row in rows]
+
+        return {
+            "total_channels": total,
+            "with_name": populated_count(name_col),
+            "with_group": populated_count(group_col),
+            "with_country": populated_count(country_col),
+            "with_epg_id": populated_count(epg_col),
+            "with_hls": populated_count(hls_col),
+            "with_legacy_url": populated_count(url_col),
+            "groups": distribution(group_col),
+            "countries": distribution(country_col),
+        }
+    except Exception as exc:
+        print(f"[vxparser] Catalog stats failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Katalogstatistik ist derzeit nicht verfügbar.")
+    finally:
+        if connection is not None:
+            connection.close()
+
+
 @app.get("/debridui/channels/eagle")
 async def debridui_eagle_channels():
     """Return Eagle channel metadata only; never expose signed URLs or credentials."""
