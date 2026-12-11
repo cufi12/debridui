@@ -294,11 +294,12 @@ export default function IPTVPage() {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...current, playlistUrl: nextPlaylist, epgUrl: nextEpg }));
     }
 
-    async function loadPlaylist() {
+    async function loadPlaylist(sourceUrl = playlistUrl, persist = true) {
+        const requestedUrl = sourceUrl.trim();
         if (
-            !/^https?:\/\//i.test(playlistUrl.trim()) &&
-            playlistUrl.trim() !== "/api/iptv/playlist" &&
-            playlistUrl.trim() !== "/api/iptv/authorized-playlist"
+            !/^https?:\\/\\//i.test(requestedUrl) &&
+            requestedUrl !== "/api/iptv/playlist" &&
+            requestedUrl !== "/api/iptv/authorized-playlist"
         ) {
             setError("Bitte eine gültige M3U-URL eingeben.");
             return;
@@ -361,9 +362,8 @@ export default function IPTVPage() {
             epg.searchParams.delete("output");
             setPlaylistUrl("");
             setEpgUrl(epg.toString());
-            // Do not write Xtream credentials or credential-bearing URLs to localStorage/IndexedDB.
+            // Credentials stay in component memory; do not persist credential-bearing URLs.
             await loadPlaylist(server.toString(), false);
-            setXtreamPassword("");
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : "Xtream-Verbindung konnte nicht vorbereitet werden.");
         }
