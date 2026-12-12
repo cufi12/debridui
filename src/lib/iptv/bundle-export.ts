@@ -13,7 +13,7 @@ export function exportBundleM3U(
         try {
             const url = new URL(value);
             if (
-                (url.protocol !== "https:" && (!httpsOnly && url.protocol !== "http:")) ||
+                (httpsOnly ? url.protocol !== "https:" : !["http:", "https:"].includes(url.protocol)) ||
                 url.username ||
                 url.password
             ) return null;
