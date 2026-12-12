@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "artifactType": "nuvio-german-providers-monitoring-attempt",
+  "recordedAt": "2026-12-12T10:21:57+01:00",
+  "status": "incomplete-upstream-complete-target-review",
+  "previousValidSnapshot": "tracking/nuvio-german-providers/latest-source.json",
+  "previousValidSnapshotSha": "02b59def37c1c72ea3f005f2e9354bbd3afb56b2",
+  "upstream": {
+    "publishedManifestUrl": "https://invalidpandaa.github.io/nuvio-german-providers/manifest.json",
+    "publishedManifestStatus": "unavailable",
+    "publishedManifestError": "Web retrieval returned an internal error; GitHub Pages manifest URL inaccessible.",
+    "repository": "InvalidPandaa/nuvio-german-providers",
+    "repositoryPageSearchEvidence": "Public repository search result surfaced, but GitHub repository API returned 404 for repository metadata and manifest contents.",
+    "repositoryApiStatus": "404",
+    "providerFilesFetched": 0,
+    "providerFilesExpectedFromLastSnapshot": 20,
+    "hashesRecomputed": false,
+    "currentManifestVersion": null,
+    "providerChanges": "unknown",
+    "hostAndUrlPatternChanges": "unknown",
+    "baselineReplaced": false
+  },
+  "targetProject": {
+    "repository": "cufi12/debridui",
+    "branch": "main",
+    "baselineCommit": "2c39e37020ee52d98b014850395b984a77762a85",
+    "currentCommit": "2c39e37020ee52d98b014850395b984a77762a85",
+    "comparison": "identical",
+    "providerRuntimeBlobSha": "10e5a552315df6854f1c56b27b70f62cc2d816a1",
+    "providerAdapterBlobSha": "fc41af56ab0fcc3fcb716ad072897a11e5152947",
+    "repositoryAdapterBlobSha": "1708c7f7605f694d4c053d5207d1cd872156b82e",
+    "providerStreamsBlobSha": "b1b0a4c8cde826305358d2edb5e106aaa0557fc7",
+    "finding": "provider-streams.ts selected up to 32 modules while provider-adapter.ts executes at most 20. This cap mismatch was not fixed on main.",
+    "securityControlsObserved": {
+      "maxRedirects": 10,
+      "maxRequests": 24,
+      "maxResponseBytes": 1500000,
+      "maxTotalResponseBytes": 6000000,
+      "fetchTimeoutMs": 10000,
+      "providerTimeoutMs": 28000,
+      "quickJsIsolation": true,
+      "dnsPublicIpv4Pinning": true
+    },
+    "changedProviders": [],
+    "changedHosts": [],
+    "changedUrlPatterns": []
+  },
+  "correction": {
+    "pullRequest": "https://github.com/cufi12/debridui/pull/87",
+    "branch": "fix/provider-runtime-limit-20",
+    "headCommit": "a69e1c9eeb7474c2f3c691bc329dc4d23a7ec077",
+    "change": "provider-streams.ts selection cap 32 -> 20",
+    "merged": false,
+    "deployed": false,
+    "ci": "No pull_request workflow run was returned at the time of this record; verification pending."
+  },
+  "tests": {
+    "repositoryCiOnMain": "Not rerun in this attempt.",
+    "localProjectTests": "Not run; no project checkout/runtime available in this tool session.",
+    "providerRuntimeSmoke": "Not run locally.",
+    "liveProviderPlayback": "Not run."
+  },
+  "safety": {
+    "providerFilesTreatedAsUntrustedData": true,
+    "providerCodeExecuted": false,
+    "secretsAccessedOrStored": false
+  },
+  "conclusion": "Target project was unchanged from the last recorded commit, but a concrete provider-selection cap mismatch was found and proposed in PR #87. Upstream provider change detection remains incomplete; preserve the previous valid snapshot."
+}
