@@ -147,13 +147,14 @@ export default function IPTVPage() {
         try {
             const config = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") as IPTVConfig;
             const legacyPlaylist = config.playlistUrl === "/api/iptv/playlist" || config.playlistUrl === "/api/iptv/vxparser/playlist";
-            const initialPlaylist =
-                !config.playlistUrl || legacyPlaylist ? "/api/iptv/authorized-playlist" : config.playlistUrl;
+            // Start with no source configured. The authorized-playlist endpoint is an optional
+            // server-side source and must not be auto-requested when the user intends to connect Xtream.
+            const initialPlaylist = !config.playlistUrl || legacyPlaylist ? "" : config.playlistUrl;
             setPlaylistUrl(initialPlaylist);
             setEpgUrl(config.epgUrl || "");
             autoLoadUrlRef.current = initialPlaylist;
             if (legacyPlaylist || !config.playlistUrl) {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, playlistUrl: initialPlaylist }));
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, playlistUrl: "" }));
             }
             const localCache = JSON.parse(localStorage.getItem(PLAYLIST_CACHE_KEY) || "null") as {
                 url?: string;
