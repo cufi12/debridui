@@ -62,7 +62,7 @@ async function requestJson(initial: URL, body?: unknown): Promise<unknown> {
 
 function endpoint(base: URL, path: string): URL {
     const url = new URL(base);
-    url.pathname = url.pathname.replace(/\\/$/, "") + path;
+    url.pathname = (url.pathname.endsWith("/") ? url.pathname.slice(0, -1) : url.pathname) + path;
     url.search = "";
     return url;
 }
