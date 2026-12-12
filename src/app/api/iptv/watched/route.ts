@@ -134,7 +134,7 @@ export async function GET(request: NextRequest) {
         const requestBody = { language: "de", region: "CH", clientVersion: "2.0.0" };
         let server: unknown;
         const legacyServerUrl = new URL(base);
-        legacyServerUrl.pathname = (legacyServerUrl.pathname.replace(/\\/$/, "") || "") + "/addon.watched";
+        legacyServerUrl.pathname = (legacyServerUrl.pathname.endsWith("/") ? legacyServerUrl.pathname.slice(0, -1) : legacyServerUrl.pathname) + "/addon.watched";
         legacyServerUrl.search = "";
         try {
             // Official MediaURL client legacy discovery route:
