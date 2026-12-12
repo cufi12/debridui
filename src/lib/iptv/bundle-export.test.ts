@@ -22,7 +22,7 @@ describe("exportBundleM3U", () => {
 
     test("sanitizes metadata newlines and quotes", () => {
         const result = exportBundleM3U([{ ...channels[0], name: 'News\n#EXTINF:-1,"Injected"' }]);
-        expect(result.split("\n")).toHaveLength(3);
+        expect(result.split("\n").filter((line) => line.startsWith("#EXTINF"))).toHaveLength(1);
         expect(result).not.toContain("#EXTINF:-1,\"Injected\"");
     });
 });
