@@ -11,6 +11,8 @@ const publicHttpsUrl = z.string().url().refine((value) => {
             host.endsWith(".localhost") ||
             host.endsWith(".local") ||
             host === "::1" ||
+            host === "::" ||
+            host.startsWith("::ffff:") ||
             host === "0.0.0.0" ||
             host.startsWith("fc") ||
             host.startsWith("fd") ||
