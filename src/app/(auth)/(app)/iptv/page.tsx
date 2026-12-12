@@ -1,12 +1,13 @@
 "use client";
 
 import { get as idbGet, set as idbSet } from "idb-keyval";
-import { CalendarDays, Heart, Play, RefreshCw, Tv, X } from "lucide-react";
+import { CalendarDays, Download, Heart, Play, RefreshCw, Tv, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type IPTVChannel, parseM3U } from "@/lib/iptv/m3u";
+import { exportBundleM3U } from "@/lib/iptv/bundle-export";
 import { parseXMLTV, type XMLTVProgram } from "@/lib/iptv/xmltv";
 
 const STORAGE_KEY = "debridui-iptv-config";
@@ -606,6 +607,24 @@ export default function IPTVPage() {
                             variant={showSettings ? "default" : "outline"}
                             onClick={() => setShowSettings((value) => !value)}>
                             <Tv className="size-4" /> Einstellungen
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                                const content = exportBundleM3U(visible, { epgUrl });
+                                const blob = new Blob([content], { type: "audio/x-mpegurl;charset=utf-8" });
+                                const url = URL.createObjectURL(blob);
+                                const anchor = document.createElement("a");
+                                anchor.href = url;
+                                anchor.download = "debridui-playlist.m3u";
+                                document.body.appendChild(anchor);
+                                anchor.click();
+                                anchor.remove();
+                                URL.revokeObjectURL(url);
+                            }}
+                            disabled={!visible.length}>
+                            <Download className="size-4" /> M3U exportieren
                         </Button>
                         <Button
                             size="sm"
