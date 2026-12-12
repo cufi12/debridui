@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Download, PackagePlus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { BundleManifestSchema, type BundleManifest } from "@/lib/iptv/bundle-manifest";
 
 const STORAGE_KEY = "debridui-iptv-bundles-v1";
@@ -48,12 +47,10 @@ export default function IPTVBundlePage() {
         setError("");
         try {
             const bundle = BundleManifestSchema.parse(JSON.parse(manifestText));
-            setBundles((current) => {
-                if (current.some((item) => item.id === bundle.id)) {
-                    throw new Error("Ein Bundle mit dieser ID ist bereits vorhanden.");
-                }
-                return [...current, bundle];
-            });
+            if (bundles.some((item) => item.id === bundle.id)) {
+                throw new Error("Ein Bundle mit dieser ID ist bereits vorhanden.");
+            }
+            setBundles((current) => [...current, bundle]);
             setManifestText("");
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : "Bundle konnte nicht importiert werden.");
