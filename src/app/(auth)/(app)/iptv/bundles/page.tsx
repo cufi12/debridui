@@ -83,7 +83,10 @@ export default function IPTVBundlePage() {
                 for (const channel of parseM3U(text)) {
                     if (seenUrls.has(channel.url)) continue;
                     seenUrls.add(channel.url);
-                    merged.push({\n                        ...channel,\n                        group: channel.group === "Weitere Sender" ? source.category || source.name : channel.group,\n                    });
+                    merged.push({
+                        ...channel,
+                        group: channel.group === "Weitere Sender" ? source.category || source.name : channel.group,
+                    });
                     if (merged.length > 25000) {
                         throw new Error("Das Bundle enthält mehr als 25.000 Sender.");
                     }
@@ -110,7 +113,17 @@ export default function IPTVBundlePage() {
             <section className="space-y-3 rounded-lg border p-4">
                 <div className="flex items-center gap-2"><PackagePlus className="size-5" /><h2 className="font-semibold">Bundle importieren</h2></div>
                 <p className="text-sm text-muted-foreground">Füge ein DebridUI-Bundle-Manifest im JSON-Format ein. Es werden nur HTTPS-Playlist- und EPG-Adressen ohne eingebettete Zugangsdaten akzeptiert. Es wird kein fremder Code ausgeführt.</p>
-                <textarea value={manifestText} onChange={(event) => setManifestText(event.target.value)} rows={9} spellCheck={false} placeholder={'{\n  "schemaVersion": 1,\n  "id": "mein-bundle",\n  "name": "Meine Sender",\n  "sources": [{\n    "id": "quelle-1",\n    "name": "Meine Playlist",\n    "type": "m3u",\n    "playlistUrl": "https://example.org/playlist.m3u"\n  }]\n}'} className="w-full rounded-md border bg-background p-3 font-mono text-xs" />
+                <textarea value={manifestText} onChange={(event) => setManifestText(event.target.value)} rows={9} spellCheck={false} placeholder={'{
+  "schemaVersion": 1,
+  "id": "mein-bundle",
+  "name": "Meine Sender",
+  "sources": [{
+    "id": "quelle-1",
+    "name": "Meine Playlist",
+    "type": "m3u",
+    "playlistUrl": "https://example.org/playlist.m3u"
+  }]
+}'} className="w-full rounded-md border bg-background p-3 font-mono text-xs" />
                 <Button onClick={importBundle} disabled={!manifestText.trim()}><PackagePlus className="mr-2 size-4" />Bundle hinzufügen</Button>
                 {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             </section>
@@ -120,7 +133,8 @@ export default function IPTVBundlePage() {
                     <article key={bundle.id} className="space-y-3 rounded-lg border p-4">
                         <div className="flex flex-wrap items-start justify-between gap-3">
                             <div><h3 className="font-medium">{bundle.name}</h3><p className="text-xs text-muted-foreground">{bundle.id} · {bundle.sources.length} Quellen</p>{bundle.description && <p className="mt-1 text-sm text-muted-foreground">{bundle.description}</p>}</div>
-                            <div className="flex flex-wrap gap-2">\n                                <Button size="sm" variant="outline" onClick={() => void exportMergedBundle(bundle)} disabled={exportingBundleId !== null}><Loader2 className={exportingBundleId === bundle.id ? "mr-2 size-4 animate-spin" : "mr-2 size-4"} />{exportingBundleId === bundle.id ? "Lädt Quellen…" : "Playlist zusammenführen"}</Button>
+                            <div className="flex flex-wrap gap-2">
+                                <Button size="sm" variant="outline" onClick={() => void exportMergedBundle(bundle)} disabled={exportingBundleId !== null}><Loader2 className={exportingBundleId === bundle.id ? "mr-2 size-4 animate-spin" : "mr-2 size-4"} />{exportingBundleId === bundle.id ? "Lädt Quellen…" : "Playlist zusammenführen"}</Button>
                                 <Button size="sm" variant="outline" onClick={() => downloadText(`${bundle.id}.json`, JSON.stringify(bundle, null, 2), "application/json")}><Download className="mr-2 size-4" />JSON exportieren</Button>
                                 <Button size="icon" variant="ghost" aria-label="Bundle löschen" onClick={() => setBundles((current) => current.filter((item) => item.id !== bundle.id))}><Trash2 className="size-4" /></Button>
                             </div>
