@@ -28,7 +28,7 @@ async function validateUrl(url: URL): Promise<void> {
     if (url.protocol !== "https:" || url.username || url.password) {
         throw new Error("Nur öffentliche HTTPS-Adressen ohne Zugangsdaten sind erlaubt.");
     }
-    const host = url.hostname.replace(/^\\[|\\]$/g, "").toLowerCase();
+    const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
     if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
         throw new Error("Lokale Adressen sind nicht erlaubt.");
     }
@@ -68,7 +68,7 @@ async function requestJson(initial: URL, body?: unknown): Promise<unknown> {
 
 function actionUrl(endpoint: URL, action: string): URL {
     const url = new URL(endpoint);
-    url.pathname = url.pathname.replace(/\\/(?:mediaurl(?:-[a-z-]+)?\\.json|addon\\.watched)$/, "").replace(/\\/$/, "");
+    url.pathname = url.pathname.replace(/\/(?:mediaurl(?:-[a-z-]+)?\.json|addon\.watched)$/, "").replace(/\/$/, "");
     url.pathname += action === "addon" ? "/mediaurl.json" : "/mediaurl-" + action + ".json";
     url.search = "";
     return url;
@@ -90,8 +90,8 @@ function localizedText(value: unknown): string | null {
 function endpointFromServerEntry(entry: string, serverUrl: URL): URL {
     const resolved = new URL(entry, serverUrl);
     resolved.pathname = resolved.pathname
-        .replace(/\\/(?:mediaurl(?:-[a-z-]+)?\\.json|addon\\.watched)$/, "")
-        .replace(/\\/$/, "");
+        .replace(/\/(?:mediaurl(?:-[a-z-]+)?\.json|addon\.watched)$/, "")
+        .replace(/\/$/, "");
     resolved.search = "";
     resolved.hash = "";
     return resolved;
