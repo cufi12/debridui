@@ -61,7 +61,20 @@ async function requestJson(initial: URL, body?: unknown): Promise<unknown> {
     throw new Error("Weiterleitung fehlgeschlagen.");
 }
 
-function localizedText(value: unknown): string | null {\n    if (typeof value === "string") return value;\n    if (value && typeof value === "object") {\n        const translations = value as Record<string, unknown>;\n        for (const language of ["de", "en", "en-US"]) {\n            if (typeof translations[language] === "string") return translations[language] as string;\n        }\n        const first = Object.values(translations).find((entry) => typeof entry === "string");\n        return typeof first === "string" ? first : null;\n    }\n    return null;\n}\n\nfunction addonUrl(base: URL, id: string): URL {
+function localizedText(value: unknown): string | null {
+    if (typeof value === "string") return value;
+    if (value && typeof value === "object") {
+        const translations = value as Record<string, unknown>;
+        for (const language of ["de", "en", "en-US"]) {
+            if (typeof translations[language] === "string") return translations[language] as string;
+        }
+        const first = Object.values(translations).find((entry) => typeof entry === "string");
+        return typeof first === "string" ? first : null;
+    }
+    return null;
+}
+
+function addonUrl(base: URL, id: string): URL {
     if (!/^[a-zA-Z0-9._-]{1,100}$/.test(id)) throw new Error("Ungültige Add-on-ID.");
     const url = new URL(base);
     url.pathname = url.pathname.replace(/\/$/, "") + "/" + id + "/addon.watched";
