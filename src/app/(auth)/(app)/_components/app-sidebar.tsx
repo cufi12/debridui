@@ -28,6 +28,11 @@ const data = {
             icon: Tv,
         },
         {
+            title: "WATCHED IPTV",
+            url: "/iptv/watched",
+            icon: Tv,
+        },
+        {
             title: "IPTV-Bundles",
             url: "/iptv/bundles",
             icon: Package,
