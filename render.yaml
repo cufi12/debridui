@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: debridui-vxparser-integration-test
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: test/rokkr-bundle-engine-20261212
+    autoDeployTrigger: off
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    envVars:
+      - key: VX_PARSER_ENABLED
+        value: "false"
