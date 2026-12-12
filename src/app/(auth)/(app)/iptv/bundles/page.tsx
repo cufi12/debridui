@@ -9,6 +9,8 @@ import { exportBundleM3U } from "@/lib/iptv/bundle-export";
 import { parseM3U } from "@/lib/iptv/m3u";
 
 const STORAGE_KEY = "debridui-iptv-bundles-v1";
+const MAX_MANIFEST_CHARS = 64 * 1024;
+const MAX_SAVED_BUNDLES = 50;
 
 function downloadText(filename: string, content: string, type: string) {
     const blob = new Blob([content], { type });
@@ -31,17 +33,34 @@ export default function IPTVBundlePage() {
         try {
             const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
             if (Array.isArray(stored)) {
-                setBundles(stored.map((item) => BundleManifestSchema.parse(item)));
+                const valid: BundleManifest[] = [];
+                let rejected = 0;
+                for (const item of stored.slice(0, MAX_SAVED_BUNDLES)) {
+                    const result = BundleManifestSchema.safeParse(item);
+                    if (result.success) valid.push(result.data);
+                    else rejected += 1;
+                }
+                setBundles(valid);
+                if (rejected || stored.length > MAX_SAVED_BUNDLES) {
+                    setError(`${rejected} ungültige oder überzählige Bundle-Einträge wurden übersprungen.`);
+                }
+            } else {
+                setError("Gespeicherte Bundles haben ein ungültiges Format.");
             }
         } catch {
-            setError("Gespeicherte Bundles konnten nicht gelesen werden. Ungültige Einträge wurden nicht geladen.");
+            setError("Gespeicherte Bundles konnten nicht gelesen werden. Bitte Browser-Speicher prüfen.");
         } finally {
             setReady(true);
         }
     }, []);
 
     useEffect(() => {
-        if (ready) localStorage.setItem(STORAGE_KEY, JSON.stringify(bundles));
+        if (!ready) return;
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(bundles));
+        } catch {
+            setError("Bundles konnten nicht im Browser gespeichert werden. Bitte Speicherplatz freigeben.");
+        }
     }, [bundles, ready]);
 
     const sourceCount = useMemo(() => bundles.reduce((sum, bundle) => sum + bundle.sources.length, 0), [bundles]);
@@ -49,6 +68,12 @@ export default function IPTVBundlePage() {
     function importBundle() {
         setError("");
         try {
+            if (manifestText.length > MAX_MANIFEST_CHARS) {
+                throw new Error("Das Bundle-Manifest ist grösser als 64 KB.");
+            }
+            if (bundles.length >= MAX_SAVED_BUNDLES) {
+                throw new Error(`Maximal ${MAX_SAVED_BUNDLES} Bundles können gespeichert werden.`);
+            }
             const bundle = BundleManifestSchema.parse(JSON.parse(manifestText));
             if (bundles.some((item) => item.id === bundle.id)) {
                 throw new Error("Ein Bundle mit dieser ID ist bereits vorhanden.");
@@ -113,7 +138,7 @@ export default function IPTVBundlePage() {
             <section className="space-y-3 rounded-lg border p-4">
                 <div className="flex items-center gap-2"><PackagePlus className="size-5" /><h2 className="font-semibold">Bundle importieren</h2></div>
                 <p className="text-sm text-muted-foreground">Füge ein DebridUI-Bundle-Manifest im JSON-Format ein. Es werden nur HTTPS-Playlist- und EPG-Adressen ohne eingebettete Zugangsdaten akzeptiert. Es wird kein fremder Code ausgeführt.</p>
-                <textarea value={manifestText} onChange={(event) => setManifestText(event.target.value)} rows={9} spellCheck={false} placeholder={`{\n  "schemaVersion": 1,\n  "id": "mein-bundle",\n  "name": "Meine Sender",\n  "sources": [{\n    "id": "quelle-1",\n    "name": "Meine Playlist",\n    "type": "m3u",\n    "playlistUrl": "https://example.org/playlist.m3u"\n  }]\n}`} className="w-full rounded-md border bg-background p-3 font-mono text-xs" />
+                <textarea value={manifestText} onChange={(event) => setManifestText(event.target.value.slice(0, MAX_MANIFEST_CHARS + 1))} maxLength={MAX_MANIFEST_CHARS + 1} rows={9} spellCheck={false} placeholder={`{\n  "schemaVersion": 1,\n  "id": "mein-bundle",\n  "name": "Meine Sender",\n  "sources": [{\n    "id": "quelle-1",\n    "name": "Meine Playlist",\n    "type": "m3u",\n    "playlistUrl": "https://example.org/playlist.m3u"\n  }]\n}`} className="w-full rounded-md border bg-background p-3 font-mono text-xs" />
                 <Button onClick={importBundle} disabled={!manifestText.trim()}><PackagePlus className="mr-2 size-4" />Bundle hinzufügen</Button>
                 {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             </section>
