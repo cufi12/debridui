@@ -6,11 +6,11 @@ import {
     HelpCircle,
     HomeIcon,
     Link2,
+    Package,
     Puzzle,
     SearchIcon,
     SettingsIcon,
     Tv,
-    Package,
     UsersIcon,
 } from "lucide-react";
 import type * as React from "react";
@@ -26,6 +26,11 @@ const data = {
             title: "IPTV",
             url: "/iptv",
             icon: Tv,
+        },
+        {
+            title: "IPTV-Bundles",
+            url: "/iptv/bundles",
+            icon: Package,
         },
         {
             title: "Dashboard",
