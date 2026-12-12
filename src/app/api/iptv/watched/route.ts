@@ -97,7 +97,8 @@ export async function GET(request: NextRequest) {
             const addon = metadata as Record<string, unknown>;
             addons.push({ ...addon, repositoryId: id });
             if (addon.type === "repository") {
-                const repositoryResult = await requestJson(addonUrl(base, id).toString().replace(/addon\.watched$/, "repository.watched"), { language: "de", region: "CH" }).catch(() => null);
+                const repositoryActionUrl = new URL(addonUrl(base, id).toString().replace(/addon\\.watched$/, "repository.watched"));
+                const repositoryResult = await requestJson(repositoryActionUrl, { language: "de", region: "CH" }).catch(() => null);
                 if (Array.isArray(repositoryResult)) {
                     for (const child of repositoryResult) {
                         if (child && typeof child === "object") {
