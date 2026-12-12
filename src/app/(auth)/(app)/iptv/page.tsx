@@ -575,7 +575,7 @@ export default function IPTVPage() {
                         placeholder="XMLTV-EPG-URL (optional)"
                         aria-label="XMLTV-EPG-URL"
                     />
-                    <Button onClick={loadPlaylist} disabled={loading || !playlistUrl.trim()} className="w-full">
+                    <Button onClick={() => void loadPlaylist()} disabled={loading || !playlistUrl.trim()} className="w-full">
                         <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />{" "}
                         {loading ? "Lädt…" : "Playlist laden"}
                     </Button>
@@ -660,7 +660,7 @@ export default function IPTVPage() {
                                     <Button
                                         size="sm"
                                         className="w-full"
-                                        onClick={loadPlaylist}
+                                        onClick={() => void loadPlaylist()}
                                         disabled={loading || !playlistUrl.trim()}>
                                         <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />{" "}
                                         {loading ? "Aktualisiere…" : "Playlist aktualisieren"}
