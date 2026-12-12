@@ -66,6 +66,26 @@ async function requestJson(initial: URL, body?: unknown): Promise<unknown> {
     throw new Error("Weiterleitung fehlgeschlagen.");
 }
 
+
+async function requestLegacyServer(initial: URL, body: unknown): Promise<unknown> {
+    const target = new URL(initial);
+    target.searchParams.set("data", JSON.stringify(body));
+    await validateUrl(target);
+    const response = await fetch(target, {
+        method: "GET",
+        headers: { Accept: "application/json", "User-Agent": "MediaURL/2" },
+        redirect: "manual",
+        cache: "no-store",
+        signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) throw new Error("MediaURL-Server antwortet mit HTTP " + response.status + ".");
+    const length = Number(response.headers.get("content-length") || 0);
+    if (length > MAX_BODY) throw new Error("MediaURL-Antwort ist zu gross.");
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > MAX_BODY) throw new Error("MediaURL-Antwort ist zu gross.");
+    try { return JSON.parse(text); } catch { throw new Error("MediaURL-Server lieferte kein gültiges JSON."); }
+}
+
 function actionUrl(endpoint: URL, action: string): URL {
     const url = new URL(endpoint);
     url.pathname = url.pathname.replace(/\/(?:mediaurl(?:-[a-z-]+)?\.json|addon\.watched)$/, "").replace(/\/$/, "");
@@ -111,12 +131,17 @@ export async function GET(request: NextRequest) {
     try {
         // MediaURL servers return endpoint URLs (not addon IDs). Resolve them
         // relative to the SDK's /server base path, then request each addon manifest.
-        const rootManifestUrl = actionUrl(base, "addon");
+        const requestBody = { language: "de", region: "CH", clientVersion: "2.0.0" };
         let server: unknown;
         try {
-            server = await requestJson(rootManifestUrl, { language: "de", region: "CH", clientVersion: "2.0.0" });
+            // The official client currently defaults to legacy routes for
+            // repository/server discovery: GET /addon.watched?data=<JSON>.
+            server = await requestLegacyServer(actionUrl(base, "addon").toString().endsWith("/mediaurl.json")
+                ? new URL(actionUrl(base, "addon").toString().replace(/mediaurl\\.json$/, "addon.watched"))
+                : actionUrl(base, "addon"), requestBody);
         } catch {
-            server = await requestJson(actionUrl(base, "addon"));
+            // Newer repositories use POST /mediaurl.json.
+            server = await requestJson(actionUrl(base, "addon"), requestBody);
         }
         if (!server || typeof server !== "object" ||
             (server as { type?: unknown }).type !== "server" ||
