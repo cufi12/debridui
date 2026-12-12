@@ -10,6 +10,7 @@ import {
     SearchIcon,
     SettingsIcon,
     Tv,
+    Package,
     UsersIcon,
 } from "lucide-react";
 import type * as React from "react";
