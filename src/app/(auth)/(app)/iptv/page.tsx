@@ -297,7 +297,7 @@ export default function IPTVPage() {
     async function loadPlaylist(sourceUrl = playlistUrl, persist = true) {
         const requestedUrl = sourceUrl.trim();
         if (
-            !/^https?:\\/\\//i.test(requestedUrl) &&
+            !/^https?:\/\//i.test(requestedUrl) &&
             requestedUrl !== "/api/iptv/playlist" &&
             requestedUrl !== "/api/iptv/authorized-playlist"
         ) {
@@ -518,7 +518,7 @@ export default function IPTVPage() {
                 Verbinde eine eigene autorisierte M3U- oder Xtream-Quelle. Zugangsdaten für Xtream werden nur für diesen
                 Abruf im Arbeitsspeicher verwendet und nicht im Browser gespeichert.
             </p>
-            {!channels.length && (
+            {(!channels.length || showSettings) && (
                 <section className="rounded-lg border border-border/60 p-4 space-y-3">
                     <h2 className="font-medium">Playlist verbinden</h2>
                     <p className="text-sm text-muted-foreground">
