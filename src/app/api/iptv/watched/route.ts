@@ -112,15 +112,11 @@ export async function GET(request: NextRequest) {
                 // The SDK exposes addon metadata at /<id>/mediaurl.json.
                 // /addon.watched is the backwards-compatible equivalent.
                 const metadataUrl = endpoint(base, "/" + id + "/mediaurl.json");
-                const metadata = await requestJson(metadataUrl, {
-                    language: "de",
-                    region: "CH",
-                    clientVersion: "1.0.0",
-                }).catch(() => requestJson(endpoint(base, "/" + id + "/addon.watched"), {
-                    language: "de",
-                    region: "CH",
-                    clientVersion: "1.0.0",
-                }));
+                // The MediaURL SDK exposes addon metadata through GET without a signature.
+                // POST is reserved for signed action requests.
+                const metadata = await requestJson(metadataUrl).catch(() =>
+                    requestJson(endpoint(base, "/" + id + "/addon.watched"))
+                );
                 if (!metadata || typeof metadata !== "object") return null;
                 const addon = metadata as Record<string, unknown>;
                 const actions = Array.isArray(addon.actions) ? addon.actions.filter((a): a is string => typeof a === "string") : [];
