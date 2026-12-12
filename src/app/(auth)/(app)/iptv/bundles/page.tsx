@@ -113,17 +113,7 @@ export default function IPTVBundlePage() {
             <section className="space-y-3 rounded-lg border p-4">
                 <div className="flex items-center gap-2"><PackagePlus className="size-5" /><h2 className="font-semibold">Bundle importieren</h2></div>
                 <p className="text-sm text-muted-foreground">Füge ein DebridUI-Bundle-Manifest im JSON-Format ein. Es werden nur HTTPS-Playlist- und EPG-Adressen ohne eingebettete Zugangsdaten akzeptiert. Es wird kein fremder Code ausgeführt.</p>
-                <textarea value={manifestText} onChange={(event) => setManifestText(event.target.value)} rows={9} spellCheck={false} placeholder={'{
-  "schemaVersion": 1,
-  "id": "mein-bundle",
-  "name": "Meine Sender",
-  "sources": [{
-    "id": "quelle-1",
-    "name": "Meine Playlist",
-    "type": "m3u",
-    "playlistUrl": "https://example.org/playlist.m3u"
-  }]
-}'} className="w-full rounded-md border bg-background p-3 font-mono text-xs" />
+                <textarea value={manifestText} onChange={(event) => setManifestText(event.target.value)} rows={9} spellCheck={false} placeholder={`{\n  "schemaVersion": 1,\n  "id": "mein-bundle",\n  "name": "Meine Sender",\n  "sources": [{\n    "id": "quelle-1",\n    "name": "Meine Playlist",\n    "type": "m3u",\n    "playlistUrl": "https://example.org/playlist.m3u"\n  }]\n}`} className="w-full rounded-md border bg-background p-3 font-mono text-xs" />
                 <Button onClick={importBundle} disabled={!manifestText.trim()}><PackagePlus className="mr-2 size-4" />Bundle hinzufügen</Button>
                 {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             </section>
