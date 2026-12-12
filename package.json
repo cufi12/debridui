@@ -34,7 +34,8 @@
         "db:generate": "drizzle-kit generate",
         "db:migrate": "drizzle-kit migrate",
         "db:push": "drizzle-kit push",
-        "db:studio": "drizzle-kit studio"
+        "db:studio": "drizzle-kit studio",
+        "test:iptv": "bun test src/lib/iptv/m3u.test.ts"
     },
     "dependencies": {
         "@bprogress/next": "^3.2.12",

@@ -19,7 +19,7 @@ type IPTVConfig = { playlistUrl?: string; epgUrl?: string };
 
 async function fetchIPTVText(url: string): Promise<string> {
     const isInternalVxParser = url === "/api/iptv/vxparser/playlist";
-    const attempts = isInternalVxParser ? 12 : 1;
+    const attempts = isInternalVxParser ? 36 : 1;
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt < attempts; attempt++) {
@@ -56,7 +56,7 @@ async function fetchIPTVText(url: string): Promise<string> {
             const retryDelayMs =
                 Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
                     ? Math.min(retryAfterSeconds, 30) * 1000
-                    : 15000;
+                    : 5000;
             await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
             continue;
         }
@@ -78,9 +78,55 @@ function getNowNext(channel: IPTVChannel, programs: XMLTVProgram[]) {
     };
 }
 
+const CHANNEL_LANGUAGE_LABELS = [
+    // Kosovo is a useful regional hint; North Macedonia requires explicit Albanian language metadata.
+    { name: "Albanisch", terms: ["alban", "shqip", "albania", "kosovo", "kosova"], codes: ["AL", "ALB", "XK", "XKX"] },
+    { name: "German", terms: ["german", "deutsch", "germany", "deu", "deutschland"], codes: ["DE", "DEU"] },
+    { name: "Schweiz", terms: ["schweiz", "swiss", "suisse", "svizzera", "switzerland"], codes: ["CH", "CHE"] },
+    { name: "Türkisch", terms: ["turk", "türk", "turkiye", "türkiye"], codes: [] },
+] as const;
+
+function classifyChannelLanguage(channel: IPTVChannel): string | null {
+    const groupValue = (channel.group || "").trim().toLocaleUpperCase("de");
+    const groupCode = groupValue.match(/(?:^|[^A-Z0-9])(ALB?|DEU?|CH)(?=$|[^A-Z0-9])/)?.[1];
+    const languageValue = (channel.language || "").trim().toLocaleLowerCase("de");
+    const explicitAlbanianLanguage = /alban|shqip/.test(languageValue);
+    const searchable = [channel.group, channel.name, channel.tvgId || "", channel.countryCode || "", languageValue]
+        .join(" ")
+        .toLocaleLowerCase("de");
+    // MK alone is not a language signal: only explicit Albanian/ Shqip metadata qualifies.
+    if (explicitAlbanianLanguage) return "Albanisch";
+    const countryCode = (channel.countryCode || "").trim().toUpperCase();
+    const explicitCode = CHANNEL_LANGUAGE_LABELS.find((label) => label.codes.includes(countryCode as never));
+    if (explicitCode) return explicitCode.name;
+    const groupMatch = groupCode
+        ? CHANNEL_LANGUAGE_LABELS.find((label) => label.codes.includes(groupCode as never))
+        : undefined;
+    if (groupMatch) return groupMatch.name;
+    const hasCountryCode = (code: string) =>
+        new RegExp(`(^|[^a-z0-9])${code.toLowerCase()}([^a-z0-9]|$)`).test(searchable);
+    return (
+        CHANNEL_LANGUAGE_LABELS.find(
+            (label) => label.terms.some((term) => searchable.includes(term)) || label.codes.some(hasCountryCode)
+        )?.name ?? null
+    );
+}
+
+function requestedChannelLanguage(query: string): string | null {
+    const normalized = query.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (/alban|shqip|kosovo|kosova/.test(normalized)) return "Albanisch";
+    if (/german|deutsch|germany|deu/.test(normalized)) return "German";
+    if (/schweiz|swiss|suisse|svizzera|switzerland/.test(normalized)) return "Schweiz";
+    if (/turk|turkiye/.test(normalized)) return "Türkisch";
+    return null;
+}
+
 export default function IPTVPage() {
     const [playlistUrl, setPlaylistUrl] = useState("");
     const [epgUrl, setEpgUrl] = useState("");
+    const [xtreamServer, setXtreamServer] = useState("");
+    const [xtreamUsername, setXtreamUsername] = useState("");
+    const [xtreamPassword, setXtreamPassword] = useState("");
     const [channels, setChannels] = useState<IPTVChannel[]>([]);
     const [programs, setPrograms] = useState<XMLTVProgram[]>([]);
     const [favorites, setFavorites] = useState<string[]>([]);
@@ -100,21 +146,22 @@ export default function IPTVPage() {
     useEffect(() => {
         try {
             const config = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") as IPTVConfig;
-            const legacyPlaylist = config.playlistUrl === "/api/iptv/playlist";
-            const initialPlaylist =
-                !config.playlistUrl || legacyPlaylist ? "/api/iptv/vxparser/playlist" : config.playlistUrl;
+            const legacyPlaylist = config.playlistUrl === "/api/iptv/playlist" || config.playlistUrl === "/api/iptv/vxparser/playlist";
+            // Start with no source configured. The authorized-playlist endpoint is an optional
+            // server-side source and must not be auto-requested when the user intends to connect Xtream.
+            const initialPlaylist = !config.playlistUrl || legacyPlaylist ? "" : config.playlistUrl;
             setPlaylistUrl(initialPlaylist);
             setEpgUrl(config.epgUrl || "");
             autoLoadUrlRef.current = initialPlaylist;
             if (legacyPlaylist || !config.playlistUrl) {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, playlistUrl: initialPlaylist }));
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, playlistUrl: "" }));
             }
             const localCache = JSON.parse(localStorage.getItem(PLAYLIST_CACHE_KEY) || "null") as {
                 url?: string;
                 channels?: IPTVChannel[];
             } | null;
             if (
-                initialPlaylist !== "/api/iptv/vxparser/playlist" &&
+                initialPlaylist !== "/api/iptv/authorized-playlist" &&
                 !legacyPlaylist &&
                 localCache?.url === initialPlaylist &&
                 Array.isArray(localCache?.channels) &&
@@ -171,14 +218,8 @@ export default function IPTVPage() {
         ])
             .then(([idbCache, localCache]) => {
                 const cached = idbCache?.url === savedUrl ? idbCache : localCache;
-                // The internal VXParser playlist contains short-lived signed stream URLs.
-                // Always fetch a fresh copy instead of reusing stale browser-cached URLs.
-                if (
-                    savedUrl !== "/api/iptv/vxparser/playlist" &&
-                    cached?.url === savedUrl &&
-                    Array.isArray(cached.channels) &&
-                    cached.channels.length
-                ) {
+                // VXParser proxy-capability URLs remain valid for one year. Reuse the parsed list on page visits.
+                if (cached?.url === savedUrl && Array.isArray(cached.channels) && cached.channels.length) {
                     if (!cancelled) setChannels(cached.channels);
                     return null;
                 }
@@ -224,47 +265,29 @@ export default function IPTVPage() {
 
     const visible = useMemo(() => {
         const query = channelSearch.trim().toLocaleLowerCase("de");
+        const language = requestedChannelLanguage(query);
         return channels.filter((channel) => {
             const matchesFavorite = filter !== "Favoriten" || favorites.includes(channel.id);
+            if (!matchesFavorite) return false;
+            // Language/country searches select the classified channel group instead of
+            // accidentally matching unrelated provider text or channel identifiers.
+            if (language) return classifyChannelLanguage(channel) === language;
             const searchable = [channel.name, channel.group || "", channel.tvgId || ""]
                 .join(" ")
                 .toLocaleLowerCase("de");
-            return matchesFavorite && (!query || searchable.includes(query));
+            return !query || searchable.includes(query);
         });
     }, [channels, filter, favorites, channelSearch]);
     const groupedChannels = useMemo(() => {
-        const labels = [
-            { name: "Albanisch", terms: ["alban", "shqip", "albania"], codes: ["AL"] },
-            { name: "German", terms: ["german", "deutsch", "germany", "deu", "deutschland"], codes: ["DE"] },
-            { name: "Schweiz", terms: ["schweiz", "swiss", "suisse", "svizzera", "switzerland"], codes: ["CH"] },
-            { name: "Türkisch", terms: ["turk", "türk", "turkiye", "türkiye"], codes: [] },
-        ];
+        // Preserve the provider's original group titles, channel order and inter-group order.
+        // The language filter/search only selects a subset; it never renames or re-sorts groups.
         const groups = new Map<string, IPTVChannel[]>();
-        for (const label of labels) groups.set(label.name, []);
         for (const channel of visible) {
-            const groupValue = (channel.group || "").trim().toLocaleUpperCase("de");
-            const groupCode = groupValue.match(/(?:^|[^A-Z0-9])(AL|DE|CH)(?=$|[^A-Z0-9])/)?.[1];
-            const searchable = [channel.group, channel.name, channel.tvgId || "", channel.countryCode || ""]
-                .join(" ")
-                .toLocaleLowerCase("de");
-            const hasCountryCode = (code: string) =>
-                new RegExp(`(^|[^a-z0-9])${code.toLowerCase()}([^a-z0-9]|$)`).test(searchable);
-            const match =
-                (groupCode ? labels.find((label) => label.codes?.includes(groupCode)) : undefined) ||
-                labels.find(
-                    (label) =>
-                        label.terms.some((term) => searchable.includes(term)) ||
-                        (label.codes || []).some(hasCountryCode)
-                );
-            if (match) {
-                groups.get(match.name)?.push(channel);
-                continue;
-            }
             const providerGroup = (channel.group || "").trim() || "Weitere Sender";
             if (!groups.has(providerGroup)) groups.set(providerGroup, []);
-            groups.get(providerGroup)?.push(channel);
+            groups.get(providerGroup)!.push(channel);
         }
-        return Array.from(groups.entries()).filter(([, items]) => items.length > 0);
+        return Array.from(groups.entries());
     }, [visible]);
 
     function saveConfig(nextPlaylist = playlistUrl, nextEpg = epgUrl) {
@@ -272,11 +295,12 @@ export default function IPTVPage() {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...current, playlistUrl: nextPlaylist, epgUrl: nextEpg }));
     }
 
-    async function loadPlaylist() {
+    async function loadPlaylist(sourceUrl = playlistUrl, persist = true) {
+        const requestedUrl = sourceUrl.trim();
         if (
-            !/^https?:\/\//i.test(playlistUrl.trim()) &&
-            playlistUrl.trim() !== "/api/iptv/playlist" &&
-            playlistUrl.trim() !== "/api/iptv/vxparser/playlist"
+            !/^https?:\/\//i.test(requestedUrl) &&
+            requestedUrl !== "/api/iptv/playlist" &&
+            requestedUrl !== "/api/iptv/authorized-playlist"
         ) {
             setError("Bitte eine gültige M3U-URL eingeben.");
             return;
@@ -285,19 +309,21 @@ export default function IPTVPage() {
         setError("");
         setSelected(null);
         try {
-            const source = await fetchIPTVText(playlistUrl.trim());
+            const source = await fetchIPTVText(requestedUrl);
             const parsed = parseM3U(source);
             if (!parsed.length) throw new Error("Keine Sender gefunden. Bitte M3U-Format und URL prüfen.");
             setChannels(parsed);
-            void idbSet(PLAYLIST_CACHE_KEY, { url: playlistUrl.trim(), channels: parsed });
-            try {
-                localStorage.setItem(PLAYLIST_CACHE_KEY, JSON.stringify({ url: playlistUrl.trim(), channels: parsed }));
-            } catch {
-                /* IndexedDB remains the durable cache. */
+            if (persist) {
+                void idbSet(PLAYLIST_CACHE_KEY, { url: requestedUrl, channels: parsed });
+                try {
+                    localStorage.setItem(PLAYLIST_CACHE_KEY, JSON.stringify({ url: requestedUrl, channels: parsed }));
+                } catch {
+                    /* IndexedDB remains the durable cache. */
+                }
             }
             const embeddedEpg = source.match(/(?:url-tvg|x-tvg-url)="([^"]+)"/i)?.[1];
             if (embeddedEpg && !epgUrl) setEpgUrl(embeddedEpg);
-            saveConfig(playlistUrl.trim(), epgUrl || embeddedEpg || "");
+            if (persist) saveConfig(requestedUrl, epgUrl || embeddedEpg || "");
         } catch (cause) {
             setError(
                 cause instanceof Error
@@ -306,6 +332,41 @@ export default function IPTVPage() {
             );
         } finally {
             setLoading(false);
+        }
+    }
+
+    async function loadXtream() {
+        try {
+            const rawServer = xtreamServer.trim();
+            if (!rawServer || !xtreamUsername.trim() || !xtreamPassword) {
+                setError("Bitte Serveradresse, Benutzername und Passwort eingeben.");
+                return;
+            }
+            const server = new URL(rawServer.includes("://") ? rawServer : "https://" + rawServer);
+            if (!["http:", "https:"].includes(server.protocol) || server.username || server.password) {
+                throw new Error("Bitte eine gültige öffentliche HTTP- oder HTTPS-Serveradresse ohne Zugangsdaten eingeben.");
+            }
+            server.search = "";
+            server.hash = "";
+            if (/\/(?:get|player_api)\.php$/i.test(server.pathname)) {
+                server.pathname = server.pathname.replace(/(?:get|player_api)\.php$/i, "get.php");
+            } else {
+                server.pathname = server.pathname.replace(/\/+$/, "") + "/get.php";
+            }
+            server.searchParams.set("username", xtreamUsername.trim());
+            server.searchParams.set("password", xtreamPassword);
+            server.searchParams.set("type", "m3u_plus");
+            server.searchParams.set("output", "m3u8");
+            const epg = new URL(server.toString());
+            epg.pathname = epg.pathname.replace(/get\.php$/i, "xmltv.php");
+            epg.searchParams.delete("type");
+            epg.searchParams.delete("output");
+            setPlaylistUrl("");
+            setEpgUrl(epg.toString());
+            // Credentials stay in component memory; do not persist credential-bearing URLs.
+            await loadPlaylist(server.toString(), false);
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "Xtream-Verbindung konnte nicht vorbereitet werden.");
         }
     }
 
@@ -407,7 +468,9 @@ export default function IPTVPage() {
 
     function openInVlc(channel: IPTVChannel) {
         const target = new URL(channel.url);
-        const intent = `intent://${target.host}${target.pathname}${target.search}#Intent;scheme=${target.protocol.slice(0, -1)};package=org.videolan.vlc;type=video/*;S.browser_fallback_url=${encodeURIComponent(target.toString())};end`;
+        // Let VLC detect the actual HLS MIME type from the response. Forcing
+        // video/* here can make Android launch VLC and immediately close it.
+        const intent = `intent://${target.host}${target.pathname}${target.search}#Intent;scheme=${target.protocol.slice(0, -1)};package=org.videolan.vlc;S.browser_fallback_url=${encodeURIComponent(target.toString())};end`;
         window.location.href = intent;
     }
 
@@ -453,15 +516,45 @@ export default function IPTVPage() {
         <div className="mx-auto w-full max-w-6xl space-y-4 pb-16">
             <PageHeader icon={Tv} title="IPTV" description="Live-TV aus deiner M3U-Playlist" />
             <p className="text-xs text-muted-foreground">
-                Standardmässig wird die lokale Vavoo-/VXParser-Playlist geladen. Die Sender und Provider-Gruppen stammen
-                aus deiner VXParser-Datenbank. Eigene autorisierte M3U-Quellen kannst du weiterhin eintragen.
+                Verbinde eine eigene autorisierte M3U- oder Xtream-Quelle. Zugangsdaten für Xtream werden nur für diesen
+                Abruf im Arbeitsspeicher verwendet und nicht im Browser gespeichert.
             </p>
-            {!channels.length && (
+            {(!channels.length || showSettings) && (
                 <section className="rounded-lg border border-border/60 p-4 space-y-3">
                     <h2 className="font-medium">Playlist verbinden</h2>
                     <p className="text-sm text-muted-foreground">
                         Playlist- und EPG-Adressen werden nur lokal in diesem Browser gespeichert.
                     </p>
+                    <div className="space-y-2 rounded-md border border-border/60 p-3">
+                        <h3 className="text-sm font-medium">Xtream-Login</h3>
+                        <Input
+                            type="url"
+                            value={xtreamServer}
+                            onChange={(event) => setXtreamServer(event.target.value)}
+                            placeholder="Serveradresse, z. B. https://anbieter.example:port"
+                            aria-label="Xtream-Serveradresse"
+                        />
+                        <Input
+                            value={xtreamUsername}
+                            onChange={(event) => setXtreamUsername(event.target.value)}
+                            placeholder="Benutzername"
+                            aria-label="Xtream-Benutzername"
+                            autoComplete="username"
+                        />
+                        <Input
+                            type="password"
+                            value={xtreamPassword}
+                            onChange={(event) => setXtreamPassword(event.target.value)}
+                            placeholder="Passwort"
+                            aria-label="Xtream-Passwort"
+                            autoComplete="current-password"
+                        />
+                        <Button onClick={loadXtream} disabled={loading || !xtreamServer.trim() || !xtreamUsername.trim() || !xtreamPassword} className="w-full">
+                            <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />{" "}
+                            {loading ? "Verbindet…" : "Mit Xtream verbinden"}
+                        </Button>
+                    </div>
+                    <div className="text-center text-xs text-muted-foreground">oder M3U-URL verwenden</div>
                     <Input
                         type="url"
                         value={playlistUrl}
@@ -482,7 +575,7 @@ export default function IPTVPage() {
                         placeholder="XMLTV-EPG-URL (optional)"
                         aria-label="XMLTV-EPG-URL"
                     />
-                    <Button onClick={loadPlaylist} disabled={loading || !playlistUrl.trim()} className="w-full">
+                    <Button onClick={() => void loadPlaylist()} disabled={loading || !playlistUrl.trim()} className="w-full">
                         <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />{" "}
                         {loading ? "Lädt…" : "Playlist laden"}
                     </Button>
@@ -567,7 +660,7 @@ export default function IPTVPage() {
                                     <Button
                                         size="sm"
                                         className="w-full"
-                                        onClick={loadPlaylist}
+                                        onClick={() => void loadPlaylist()}
                                         disabled={loading || !playlistUrl.trim()}>
                                         <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />{" "}
                                         {loading ? "Aktualisiere…" : "Playlist aktualisieren"}

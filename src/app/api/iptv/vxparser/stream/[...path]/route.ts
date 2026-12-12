@@ -24,7 +24,7 @@ function isPrivateHost(hostname: string) {
     );
 }
 
-export async function GET(_request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+export async function GET(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
     const { path } = await context.params;
     const [token, ...upstreamPath] = path;
     if (!token || !verifyVxParserToken(token) || !upstreamPath.length) {
@@ -74,8 +74,41 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ pa
                 streamId,
                 status: upstream.status,
                 targetHost: target.hostname,
+                via: "debridui-hls-proxy",
             });
-            return NextResponse.redirect(target, 302);
+
+            // Do not send the player straight to the provider. That loses the
+            // headers needed by some Vavoo/CDN streams and leaves relative HLS
+            // segment URLs outside DebridUI's playlist rewriter.
+            const providerHeaders = {
+                "User-Agent": "okhttp/4.11.0",
+                Referer: "https://vavoo.to/",
+            };
+            const appPort = process.env.PORT || "3000";
+            const proxyUrl = new URL("/api/iptv/stream", `http://127.0.0.1:${appPort}`);
+            proxyUrl.searchParams.set("url", target.toString());
+            proxyUrl.searchParams.set("headers", JSON.stringify(providerHeaders));
+            // Resolve the provider playlist through the local Next.js listener. Calling
+            // request.nextUrl.origin here makes the container call its own public Render
+            // HTTPS endpoint, which can fail during TLS handshakes. Loopback avoids that
+            // external TLS hop while preserving the shared SSRF checks and HLS rewriting.
+            const proxied = await fetch(proxyUrl, {
+                cache: "no-store",
+                redirect: "manual",
+                signal: AbortSignal.timeout(60000),
+            });
+            console.info("[vxparser] Live-TV HLS proxy result", {
+                streamId,
+                status: proxied.status,
+                contentType: proxied.headers.get("content-type") || "unknown",
+            });
+            const responseHeaders = new Headers({
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            });
+            const proxiedContentType = proxied.headers.get("content-type");
+            if (proxiedContentType) responseHeaders.set("Content-Type", proxiedContentType);
+            return new Response(proxied.body, { status: proxied.status, headers: responseHeaders });
         }
 
         console.info("[vxparser] Live-TV stream proxy response", { streamId, status: upstream.status });

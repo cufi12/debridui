@@ -1,4 +1,12 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+    createCipheriv,
+    createDecipheriv,
+    createHash,
+    createHmac,
+    randomBytes,
+    randomUUID,
+    timingSafeEqual,
+} from "node:crypto";
 
 const TOKEN_TTL_SECONDS = 365 * 24 * 60 * 60;
 
@@ -44,5 +52,47 @@ export function verifyVxParserToken(token: string): boolean {
         );
     } catch {
         return false;
+    }
+}
+
+type VxParserStreamTarget = {
+    url: string;
+    headers: Record<string, string>;
+};
+
+export function encodeVxParserStreamTarget(target: VxParserStreamTarget): string {
+    const nonce = randomBytes(12);
+    const key = createHash("sha256").update(secret()).digest();
+    const cipher = createCipheriv("aes-256-gcm", key, nonce);
+    const encrypted = Buffer.concat([cipher.update(JSON.stringify(target), "utf8"), cipher.final()]);
+    return Buffer.concat([nonce, cipher.getAuthTag(), encrypted]).toString("base64url");
+}
+
+export function decodeVxParserStreamTarget(value: string): VxParserStreamTarget | null {
+    try {
+        const packed = Buffer.from(value, "base64url");
+        if (packed.length < 29 || packed.length > 16_384) return null;
+        const nonce = packed.subarray(0, 12);
+        const tag = packed.subarray(12, 28);
+        const encrypted = packed.subarray(28);
+        const key = createHash("sha256").update(secret()).digest();
+        const decipher = createDecipheriv("aes-256-gcm", key, nonce);
+        decipher.setAuthTag(tag);
+        const plain = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+        const parsed = JSON.parse(plain) as Partial<VxParserStreamTarget>;
+        if (typeof parsed.url !== "string" || !parsed.headers || typeof parsed.headers !== "object") return null;
+        const headers: Record<string, string> = {};
+        for (const [name, headerValue] of Object.entries(parsed.headers)) {
+            if (
+                ["user-agent", "referer", "origin"].includes(name.toLowerCase()) &&
+                typeof headerValue === "string" &&
+                headerValue.length <= 2048
+            ) {
+                headers[name] = headerValue;
+            }
+        }
+        return { url: parsed.url, headers };
+    } catch {
+        return null;
     }
 }

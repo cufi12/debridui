@@ -6,6 +6,7 @@ WORKDIR /app
 # Fail closed if the downloaded artifact differs, then sanitize embedded
 # upstream credentials before any VXParser module can initialize its database.
 COPY scripts/vxparser_sanitize.py /tmp/vxparser_sanitize.py
+COPY scripts/vxparser_patch.py /tmp/vxparser_patch.py
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-venv \
@@ -14,8 +15,8 @@ RUN apt-get update \
     && python3 -m venv /opt/vxparser-venv \
     && /opt/vxparser-venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/vxparser-venv/bin/pip install --no-cache-dir /tmp/vxparser-1.5.0.tar.gz \
-    && /opt/vxparser-venv/bin/python -c 'from pathlib import Path; import importlib.util, sys, importlib.metadata as metadata; spec=importlib.util.find_spec("vxparser"); assert spec and spec.submodule_search_locations, "VXParser package could not be located"; root=Path(next(iter(spec.submodule_search_locations))).resolve(); sys.path.insert(0, "/tmp"); from vxparser_sanitize import sanitize_embedded_credentials; sanitize_embedded_credentials(root/"utils"/"common.py"); api=(root/"api.py").read_text(encoding="utf-8"); services=(root/"services.py").read_text(encoding="utf-8"); assert metadata.version("vxparser") == "1.5.0", "Pinned VXParser source version is not 1.5.0"; assert "import utils.xstream as xstream" in api, "VXParser 1.5.0 API import-cycle patch point is missing"; assert all(key in services for key in ("db_start", "m3u8_start", "db_p", "m3u8_p")), "VXParser 1.5.0 refresh API is incompatible"; print("Pinned VXParser 1.5.0 artifact, credential sanitization, and API compatibility checks passed")' \
-    && rm /tmp/vxparser_sanitize.py /tmp/vxparser-1.5.0.tar.gz \
+    && /opt/vxparser-venv/bin/python -c 'from pathlib import Path; import importlib.util, sys, importlib.metadata as metadata; spec=importlib.util.find_spec("vxparser"); assert spec and spec.submodule_search_locations, "VXParser package could not be located"; root=Path(next(iter(spec.submodule_search_locations))).resolve(); sys.path.insert(0, "/tmp"); from vxparser_sanitize import sanitize_embedded_credentials; sanitize_embedded_credentials(root/"utils"/"common.py"); from vxparser_patch import patch_vavoo_resolver; patch_vavoo_resolver(root/"utils"/"vavoo.py"); api=(root/"api.py").read_text(encoding="utf-8"); services=(root/"services.py").read_text(encoding="utf-8"); assert metadata.version("vxparser") == "1.5.0", "Pinned VXParser source version is not 1.5.0"; assert "import utils.xstream as xstream" in api, "VXParser 1.5.0 API import-cycle patch point is missing"; assert all(key in services for key in ("db_start", "m3u8_start", "db_p", "m3u8_p")), "VXParser 1.5.0 refresh API is incompatible"; print("Pinned VXParser 1.5.0 artifact, credential sanitization, and API compatibility checks passed")' \
+    && rm /tmp/vxparser_sanitize.py /tmp/vxparser_patch.py /tmp/vxparser-1.5.0.tar.gz \
     && chmod -R a+rwX /opt/vxparser-venv/lib/python3.*/site-packages/vxparser
 
 FROM base AS deps
