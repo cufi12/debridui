@@ -133,16 +133,18 @@ export async function GET(request: NextRequest) {
         // relative to the SDK's /server base path, then request each addon manifest.
         const requestBody = { language: "de", region: "CH", clientVersion: "2.0.0" };
         let server: unknown;
+        const legacyServerUrl = new URL(base);
+        legacyServerUrl.pathname = (legacyServerUrl.pathname.replace(/\\/$/, "") || "") + "/addon.watched";
+        legacyServerUrl.search = "";
         try {
-            // The official client currently defaults to legacy routes for
-            // repository/server discovery: GET /addon.watched?data=<JSON>.
-            server = await requestLegacyServer(actionUrl(base, "addon").toString().endsWith("/mediaurl.json")
-                ? new URL(actionUrl(base, "addon").toString().replace(/mediaurl\\.json$/, "addon.watched"))
-                : actionUrl(base, "addon"), requestBody);
+            // Official MediaURL client legacy discovery route:
+            // GET /addon.watched?data=<serialized AddonRequest>
+            server = await requestLegacyServer(legacyServerUrl, requestBody);
         } catch {
             // Newer repositories use POST /mediaurl.json.
             server = await requestJson(actionUrl(base, "addon"), requestBody);
         }
+
         if (!server || typeof server !== "object" ||
             (server as { type?: unknown }).type !== "server" ||
             !Array.isArray((server as { addons?: unknown }).addons)) {
