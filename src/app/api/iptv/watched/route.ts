@@ -25,11 +25,17 @@ function isPublicIp(address: string): boolean {
 }
 
 async function validateUrl(url: URL): Promise<void> {
-    if (url.protocol !== "https:" || url.username || url.password) throw new Error("Nur öffentliche HTTPS-Adressen ohne Zugangsdaten sind erlaubt.");
+    if (url.protocol !== "https:" || url.username || url.password) {
+        throw new Error("Nur öffentliche HTTPS-Adressen ohne Zugangsdaten sind erlaubt.");
+    }
     const host = url.hostname.replace(/^\\[|\\]$/g, "").toLowerCase();
-    if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) throw new Error("Lokale Adressen sind nicht erlaubt.");
+    if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
+        throw new Error("Lokale Adressen sind nicht erlaubt.");
+    }
     const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true, verbatim: true });
-    if (!addresses.length || addresses.some(({ address }) => !isPublicIp(address))) throw new Error("Die Zieladresse ist nicht öffentlich erreichbar.");
+    if (!addresses.length || addresses.some(({ address }) => !isPublicIp(address))) {
+        throw new Error("Die Zieladresse ist nicht öffentlich erreichbar.");
+    }
 }
 
 async function requestJson(initial: URL, body?: unknown): Promise<unknown> {
@@ -60,9 +66,10 @@ async function requestJson(initial: URL, body?: unknown): Promise<unknown> {
     throw new Error("Weiterleitung fehlgeschlagen.");
 }
 
-function endpoint(base: URL, path: string): URL {
-    const url = new URL(base);
-    url.pathname = (url.pathname.endsWith("/") ? url.pathname.slice(0, -1) : url.pathname) + path;
+function actionUrl(endpoint: URL, action: string): URL {
+    const url = new URL(endpoint);
+    url.pathname = url.pathname.replace(/\\/(?:mediaurl(?:-[a-z-]+)?\\.json|addon\\.watched)$/, "").replace(/\\/$/, "");
+    url.pathname += action === "addon" ? "/mediaurl.json" : "/mediaurl-" + action + ".json";
     url.search = "";
     return url;
 }
@@ -80,6 +87,16 @@ function localizedText(value: unknown): string | null {
     return null;
 }
 
+function endpointFromServerEntry(entry: string, serverUrl: URL): URL {
+    const resolved = new URL(entry, serverUrl);
+    resolved.pathname = resolved.pathname
+        .replace(/\\/(?:mediaurl(?:-[a-z-]+)?\\.json|addon\\.watched)$/, "")
+        .replace(/\\/$/, "");
+    resolved.search = "";
+    resolved.hash = "";
+    return resolved;
+}
+
 export async function GET(request: NextRequest) {
     const raw = request.nextUrl.searchParams.get("url") || "https://addons.watched.com";
     let base: URL;
@@ -92,50 +109,59 @@ export async function GET(request: NextRequest) {
     }
 
     try {
-        // MediaURL multi-addon servers expose their addon IDs at /mediaurl.json.
-        // The legacy /addon.watched route is also accepted by the official SDK.
-        let server = await requestJson(endpoint(base, "/mediaurl.json")).catch(async () =>
-            requestJson(endpoint(base, "/addon.watched"))
-        );
+        // MediaURL servers return endpoint URLs (not addon IDs). Resolve them
+        // relative to the SDK's /server base path, then request each addon manifest.
+        const rootManifestUrl = actionUrl(base, "addon");
+        let server: unknown;
+        try {
+            server = await requestJson(rootManifestUrl, { language: "de", region: "CH", clientVersion: "2.0.0" });
+        } catch {
+            server = await requestJson(actionUrl(base, "addon"));
+        }
         if (!server || typeof server !== "object" ||
             (server as { type?: unknown }).type !== "server" ||
             !Array.isArray((server as { addons?: unknown }).addons)) {
             return NextResponse.json({ error: "Die Adresse liefert keine gültige MediaURL-/WATCHED-Serverliste." }, { status: 422 });
         }
 
-        const ids = (server as { addons: unknown[] }).addons
-            .filter((id): id is string => typeof id === "string" && /^[a-zA-Z0-9._-]{1,100}$/.test(id))
+        const serverUrl = new URL("server", base.toString().endsWith("/") ? base : new URL(base.toString() + "/"));
+        const entries = (server as { addons: unknown[] }).addons
+            .filter((entry): entry is string => typeof entry === "string" && entry.length > 0 && entry.length <= 2048)
             .slice(0, MAX_ADDONS);
 
-        const loaded = await Promise.all(ids.map(async (id) => {
+        const loaded = await Promise.all(entries.map(async (entry) => {
             try {
-                // The SDK exposes addon metadata at /<id>/mediaurl.json.
-                // /addon.watched is the backwards-compatible equivalent.
-                const metadataUrl = endpoint(base, "/" + id + "/mediaurl.json");
-                // The MediaURL SDK exposes addon metadata through GET without a signature.
-                // POST is reserved for signed action requests.
-                const metadata = await requestJson(metadataUrl).catch(() =>
-                    requestJson(endpoint(base, "/" + id + "/addon.watched"))
-                );
-                if (!metadata || typeof metadata !== "object") return null;
+                const addonEndpoint = endpointFromServerEntry(entry, serverUrl);
+                await validateUrl(addonEndpoint);
+                const metadata = await requestJson(actionUrl(addonEndpoint, "addon"), {
+                    language: "de",
+                    region: "CH",
+                    clientVersion: "2.0.0",
+                });
+                if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return null;
                 const addon = metadata as Record<string, unknown>;
                 const actions = Array.isArray(addon.actions) ? addon.actions.filter((a): a is string => typeof a === "string") : [];
                 const itemTypes = Array.isArray(addon.itemTypes) ? addon.itemTypes.filter((a): a is string => typeof a === "string") : [];
                 const catalogs = Array.isArray(addon.catalogs) ? addon.catalogs as Array<Record<string, unknown>> : [];
                 const pages = Array.isArray(addon.pages) ? addon.pages as Array<Record<string, unknown>> : [];
                 const hasIptvCatalog = itemTypes.includes("iptv") ||
-                    catalogs.some((catalog) => catalog.id === "iptv") ||
+                    catalogs.some((catalog) => Array.isArray(catalog.itemTypes) && catalog.itemTypes.includes("iptv")) ||
                     pages.some((page) => JSON.stringify(page).toLowerCase().includes("iptv"));
                 return {
-                    id,
-                    name: localizedText(addon.name) || id,
+                    id: typeof addon.id === "string" ? addon.id : entry,
+                    endpoint: addonEndpoint.toString(),
+                    name: localizedText(addon.name) || (typeof addon.id === "string" ? addon.id : entry),
                     description: localizedText(addon.description),
                     version: typeof addon.version === "string" ? addon.version : null,
                     type: hasIptvCatalog ? "iptv" : "mediaurl",
-                    playlistUrl: typeof addon.playlistUrl === "string" ? addon.playlistUrl : null,
                     supportsIptvAction: actions.includes("catalog") && hasIptvCatalog,
                     actions,
                     itemTypes,
+                    catalogs: catalogs.map((catalog) => ({
+                        id: typeof catalog.id === "string" ? catalog.id : "",
+                        name: localizedText(catalog.name),
+                        itemTypes: Array.isArray(catalog.itemTypes) ? catalog.itemTypes.filter((v): v is string => typeof v === "string") : [],
+                    })),
                 };
             } catch {
                 return null;
@@ -146,10 +172,10 @@ export async function GET(request: NextRequest) {
         const iptv = addons.filter((addon) => addon.type === "iptv");
         return NextResponse.json({
             repository: { url: base.toString(), name: "MediaURL / WATCHED Repository" },
-            discovered: ids.length,
+            discovered: entries.length,
             addons: addons.map(({ id, name, description, version, type }) => ({ id, name, description, version, type })),
             iptv,
-            note: "MediaURL-Add-ons wurden über /mediaurl.json und ihre /mediaurl.json-Metadaten erkannt. Dynamische Katalog-Aktionen benötigen eine gültige Client-Signatur und werden nicht anonym umgangen.",
+            note: "Add-on-Endpunkte werden gemäss MediaURL-Client relativ zu /server aufgelöst. Katalog-Aktionen benötigen den gültigen MediaURL-Signaturwert des Clients.",
         }, { headers: { "Cache-Control": "no-store" } });
     } catch (error) {
         return NextResponse.json({ error: error instanceof Error ? error.message : "MediaURL-/WATCHED-Repository konnte nicht geladen werden." }, { status: 502 });
