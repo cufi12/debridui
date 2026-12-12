@@ -6,7 +6,7 @@ concurrency:
 
 on:
   push:
-    branches: [main, staging, plugin-runtime-quickjs, feature/vxparser-neon-persistence, fix/vxparser-refresh-completion-status, integration/vxparser-mainline]
+    branches: [main, staging, plugin-runtime-quickjs, feature/vxparser-neon-persistence, fix/vxparser-refresh-completion-status, integration/vxparser-mainline, test/rokkr-bundle-engine-20261212]
   pull_request:
     branches: [main, staging, feature/vxparser-m3u-builder, feature/vxparser-neon-persistence]
   workflow_dispatch:
@@ -35,6 +35,9 @@ jobs:
 
       - name: Typecheck and lint
         run: bun run verify
+
+      - name: Test IPTV bundle manifest and M3U export
+        run: bun test src/lib/iptv/bundle-manifest.test.ts src/lib/iptv/bundle-export.test.ts
 
       - name: Validate VxParser supervisor and bridge syntax
         run: python3 -m py_compile scripts/run-services.py scripts/vxparser_service.py scripts/vxparser_bridge.py scripts/vxparser_shutdown.py scripts/vxparser_sanitize.py scripts/test_vxparser_shutdown.py scripts/test_vxparser_sanitize.py
