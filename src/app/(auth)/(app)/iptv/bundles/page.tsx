@@ -83,7 +83,7 @@ export default function IPTVBundlePage() {
                 for (const channel of parseM3U(text)) {
                     if (seenUrls.has(channel.url)) continue;
                     seenUrls.add(channel.url);
-                    merged.push({ ...channel, group: channel.group || source.category || source.name });
+                    merged.push({\n                        ...channel,\n                        group: channel.group === "Weitere Sender" ? source.category || source.name : channel.group,\n                    });
                     if (merged.length > 25000) {
                         throw new Error("Das Bundle enthält mehr als 25.000 Sender.");
                     }
