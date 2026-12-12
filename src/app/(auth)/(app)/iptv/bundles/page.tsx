@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Download, PackagePlus, Trash2 } from "lucide-react";
+import { Download, Loader2, PackagePlus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { BundleManifestSchema, type BundleManifest } from "@/lib/iptv/bundle-manifest";
+import { exportBundleM3U } from "@/lib/iptv/bundle-export";
+import { parseM3U } from "@/lib/iptv/m3u";
 
 const STORAGE_KEY = "debridui-iptv-bundles-v1";
 
@@ -23,6 +25,7 @@ export default function IPTVBundlePage() {
     const [manifestText, setManifestText] = useState("");
     const [error, setError] = useState("");
     const [ready, setReady] = useState(false);
+    const [exportingBundleId, setExportingBundleId] = useState<string | null>(null);
 
     useEffect(() => {
         try {
@@ -57,6 +60,45 @@ export default function IPTVBundlePage() {
         }
     }
 
+    async function exportMergedBundle(bundle: BundleManifest) {
+        setError("");
+        setExportingBundleId(bundle.id);
+        try {
+            const merged = [];
+            const seenUrls = new Set<string>();
+            let totalBytes = 0;
+            for (const source of bundle.sources) {
+                const response = await fetch(`/api/iptv/proxy?url=${encodeURIComponent(source.playlistUrl)}`, {
+                    cache: "no-store",
+                });
+                if (!response.ok) {
+                    const data = (await response.json().catch(() => ({}))) as { error?: string };
+                    throw new Error(data.error || `Quelle "${source.name}" konnte nicht geladen werden.`);
+                }
+                const text = await response.text();
+                totalBytes += new TextEncoder().encode(text).byteLength;
+                if (totalBytes > 25 * 1024 * 1024) {
+                    throw new Error("Das zusammengeführte Bundle überschreitet das Limit von 25 MB.");
+                }
+                for (const channel of parseM3U(text)) {
+                    if (seenUrls.has(channel.url)) continue;
+                    seenUrls.add(channel.url);
+                    merged.push({ ...channel, group: channel.group || source.category || source.name });
+                    if (merged.length > 25000) {
+                        throw new Error("Das Bundle enthält mehr als 25.000 Sender.");
+                    }
+                }
+            }
+            if (!merged.length) throw new Error("In den Bundle-Quellen wurden keine Sender gefunden.");
+            const epgUrl = bundle.sources.find((source) => source.epgUrl)?.epgUrl;
+            downloadText(`${bundle.id}.m3u`, exportBundleM3U(merged, { epgUrl }), "audio/x-mpegurl;charset=utf-8");
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "Bundle-Playlist konnte nicht erstellt werden.");
+        } finally {
+            setExportingBundleId(null);
+        }
+    }
+
     return (
         <div className="space-y-6">
             <PageHeader title="IPTV-Bundles" description="Eigene, autorisierte IPTV-Quellen in Bundles organisieren." />
@@ -78,7 +120,7 @@ export default function IPTVBundlePage() {
                     <article key={bundle.id} className="space-y-3 rounded-lg border p-4">
                         <div className="flex flex-wrap items-start justify-between gap-3">
                             <div><h3 className="font-medium">{bundle.name}</h3><p className="text-xs text-muted-foreground">{bundle.id} · {bundle.sources.length} Quellen</p>{bundle.description && <p className="mt-1 text-sm text-muted-foreground">{bundle.description}</p>}</div>
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">\n                                <Button size="sm" variant="outline" onClick={() => void exportMergedBundle(bundle)} disabled={exportingBundleId !== null}><Loader2 className={exportingBundleId === bundle.id ? "mr-2 size-4 animate-spin" : "mr-2 size-4"} />{exportingBundleId === bundle.id ? "Lädt Quellen…" : "Playlist zusammenführen"}</Button>
                                 <Button size="sm" variant="outline" onClick={() => downloadText(`${bundle.id}.json`, JSON.stringify(bundle, null, 2), "application/json")}><Download className="mr-2 size-4" />JSON exportieren</Button>
                                 <Button size="icon" variant="ghost" aria-label="Bundle löschen" onClick={() => setBundles((current) => current.filter((item) => item.id !== bundle.id))}><Trash2 className="size-4" /></Button>
                             </div>
