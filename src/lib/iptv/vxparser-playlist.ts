@@ -151,5 +151,5 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
     if (lines.length === 1) {
         throw new Error("VXParser hat keine gültigen Live-Sender geliefert.");
     }
-    return lines.join("\\n");
+    return lines.join("\n");
 }
