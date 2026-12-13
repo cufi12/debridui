@@ -1,0 +1,100 @@
+"use client";
+
+import { useState } from "react";
+import { Download, ExternalLink, RefreshCw, Tv } from "lucide-react";
+import { PageHeader } from "@/components/layout/page-header";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { parseM3U, type IPTVChannel } from "@/lib/iptv/m3u";
+import { exportBundleM3U } from "@/lib/iptv/bundle-export";
+
+export default function KoolIPTVPage() {
+    const [playlistUrl, setPlaylistUrl] = useState("");
+    const [channels, setChannels] = useState<IPTVChannel[]>([]);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState("");
+
+    async function loadKoolPlaylist() {
+        const url = playlistUrl.trim();
+        if (!/^https:\/\//i.test(url)) {
+            setError("Bitte die HTTPS-M3U-Adresse aus deinem autorisierten Kool-Zugang eingeben.");
+            return;
+        }
+        setLoading(true);
+        setError("");
+        try {
+            const response = await fetch("/api/iptv/proxy?url=" + encodeURIComponent(url), { cache: "no-store" });
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({})) as { error?: string };
+                throw new Error(data.error || "Kool-Playlist konnte nicht geladen werden (HTTP " + response.status + ").");
+            }
+            const text = await response.text();
+            const parsed = parseM3U(text);
+            if (!parsed.length) throw new Error("Die Adresse lieferte keine abspielbaren M3U-Sender. Eine Portal-Webseite ist keine M3U-Playlist.");
+            setChannels(parsed);
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "Playlist konnte nicht geladen werden.");
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    function exportPlaylist() {
+        const content = exportBundleM3U(channels);
+        const blob = new Blob([content], { type: "audio/x-mpegurl;charset=utf-8" });
+        const href = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = href;
+        anchor.download = "kool-to.m3u";
+        anchor.click();
+        URL.revokeObjectURL(href);
+    }
+
+    return (
+        <div className="mx-auto w-full max-w-6xl space-y-4 pb-16">
+            <PageHeader icon={Tv} title="Kool.to IPTV" description="Kool-Playlist direkt in DebridUI laden und als M3U exportieren" />
+            <section className="space-y-3 rounded-lg border border-border/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 className="font-medium">Kool.to-Playlist verbinden</h2>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                            Füge hier die M3U-Adresse ein, die Kool bzw. dein autorisierter Anbieter für deinen Zugang bereitstellt.
+                        </p>
+                    </div>
+                    <a href="https://kool.to/" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm underline">
+                        Kool.to öffnen <ExternalLink className="size-3" />
+                    </a>
+                </div>
+                <Input type="url" value={playlistUrl} onChange={(event) => setPlaylistUrl(event.target.value)} placeholder="https://… (deine autorisierte M3U-Adresse)" aria-label="Kool.to M3U-Adresse" />
+                <Button onClick={() => void loadKoolPlaylist()} disabled={loading || !playlistUrl.trim()} className="w-full">
+                    <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />
+                    {loading ? "Lädt Kool-Playlist…" : "Kool-Playlist laden"}
+                </Button>
+                {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            </section>
+            {channels.length > 0 && (
+                <section className="space-y-3 rounded-lg border border-border/60 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 className="font-medium">{channels.length.toLocaleString("de-CH")} Sender geladen</h2>
+                            <p className="text-sm text-muted-foreground">Sendergruppen und vorhandene Logos/EPG-IDs werden übernommen.</p>
+                        </div>
+                        <Button onClick={exportPlaylist}><Download className="size-4" /> M3U exportieren</Button>
+                    </div>
+                    <div className="max-h-96 space-y-1 overflow-auto">
+                        {channels.slice(0, 100).map((channel) => (
+                            <div key={channel.id} className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-sm">
+                                <span className="min-w-0 truncate">{channel.name}</span>
+                                <span className="shrink-0 text-xs text-muted-foreground">{channel.group}</span>
+                            </div>
+                        ))}
+                        {channels.length > 100 && <p className="px-2 text-xs text-muted-foreground">Weitere {channels.length - 100} Sender in der exportierten Playlist.</p>}
+                    </div>
+                </section>
+            )}
+            <p className="text-xs text-muted-foreground">
+                Hinweis: Für kool.to ist keine öffentliche, dokumentierte M3U-URL oder unterstützte direkte Katalogschnittstelle bestätigt. DebridUI verwendet deshalb nur eine Playlist-Adresse, die für deinen Zugang ausdrücklich bereitgestellt wurde. Keine Zugangssperren oder Signaturen werden umgangen.
+            </p>
+        </div>
+    );
+}
