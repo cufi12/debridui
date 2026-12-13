@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Download, ExternalLink, RefreshCw, Tv } from "lucide-react";
+import { Download, ExternalLink, Play, RefreshCw, Tv } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -160,11 +160,24 @@ export default function KoolIPTVPage() {
                             {categories.map(([group, count]) => <option key={group} value={group}>{group} ({count.toLocaleString("de-CH")})</option>)}
                         </select>
                     </div>
+                    <p className="text-xs text-muted-foreground">„In VLC öffnen“ übergibt die Stream-Adresse an dein Gerät. Ob VLC direkt startet, hängt davon ab, ob dein Betriebssystem VLC als Player für Netzwerkstreams zugeordnet hat.</p>
                     <div className="max-h-[32rem] space-y-1 overflow-auto">
                         {filteredChannels.slice(0, visibleCount).map((channel) => (
-                            <div key={channel.id} className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-sm">
-                                <span className="min-w-0 truncate">{channel.name}</span>
-                                <span className="shrink-0 text-xs text-muted-foreground">{channel.group}</span>
+                            <div key={channel.id} className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-sm hover:bg-muted/50">
+                                <div className="min-w-0">
+                                    <p className="truncate font-medium">{channel.name}</p>
+                                    <p className="truncate text-xs text-muted-foreground">{channel.group}</p>
+                                </div>
+                                <a
+                                    href={channel.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={`Stream für VLC oder externen Player öffnen: ${channel.name}`}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-accent"
+                                >
+                                    <Play className="size-3.5" />
+                                    In VLC öffnen
+                                </a>
                             </div>
                         ))}
                         {filteredChannels.length > visibleCount && <Button variant="outline" className="w-full" onClick={() => setVisibleCount((count) => count + 200)}>Weitere {Math.min(200, filteredChannels.length - visibleCount)} Sender anzeigen ({filteredChannels.length - visibleCount} verbleibend)</Button>}
