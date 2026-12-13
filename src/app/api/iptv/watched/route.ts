@@ -183,7 +183,11 @@ export async function GET(request: NextRequest) {
                 const itemTypes = Array.isArray(addon.itemTypes) ? addon.itemTypes.filter((a): a is string => typeof a === "string") : [];
                 const catalogs = Array.isArray(addon.catalogs) ? addon.catalogs as Array<Record<string, unknown>> : [];
                 const pages = Array.isArray(addon.pages) ? addon.pages as Array<Record<string, unknown>> : [];
-                const hasIptvCatalog = itemTypes.includes("iptv") ||
+                // Legacy WATCHED add-ons can advertise IPTV as an action rather than
+                // exposing itemTypes/catalog metadata. Include that signal or the
+                // add-on is silently omitted from the IPTV section below.
+                const hasIptvCatalog = actions.includes("iptv") ||
+                    itemTypes.includes("iptv") ||
                     catalogs.some((catalog) => Array.isArray(catalog.itemTypes) && catalog.itemTypes.includes("iptv")) ||
                     pages.some((page) => JSON.stringify(page).toLowerCase().includes("iptv"));
                 return {
