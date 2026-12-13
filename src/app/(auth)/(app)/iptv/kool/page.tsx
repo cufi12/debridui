@@ -16,6 +16,9 @@ export default function KoolIPTVPage() {
     const [source, setSource] = useState<"vxparser" | "upload" | "url" | null>(null);
     const [selectedGroup, setSelectedGroup] = useState("Alle Kategorien");
     const [visibleCount, setVisibleCount] = useState(200);
+    const [externalPlaylistUrl, setExternalPlaylistUrl] = useState("");
+    const [shareLoading, setShareLoading] = useState(false);
+    const [shareError, setShareError] = useState("");
     const categories = useMemo(() => {
         const counts = new Map<string, number>();
         for (const channel of channels) {
@@ -117,6 +120,21 @@ export default function KoolIPTVPage() {
         }
     }
 
+    async function createExternalPlaylistLink() {
+        setShareLoading(true);
+        setShareError("");
+        try {
+            const response = await fetch("/api/iptv/vxparser/share-link", { cache: "no-store" });
+            const data = await response.json() as { playlistUrl?: string; error?: string; expiresAt?: string };
+            if (!response.ok || !data.playlistUrl) throw new Error(data.error || "Playlist-Link konnte nicht erstellt werden.");
+            setExternalPlaylistUrl(data.playlistUrl);
+        } catch (cause) {
+            setShareError(cause instanceof Error ? cause.message : "Playlist-Link konnte nicht erstellt werden.");
+        } finally {
+            setShareLoading(false);
+        }
+    }
+
     function exportPlaylist() {
         const content = exportBundleM3U(channels);
         const blob = new Blob([content], { type: "audio/x-mpegurl;charset=utf-8" });
@@ -166,8 +184,22 @@ export default function KoolIPTVPage() {
                             <h2 className="font-medium">{channels.length.toLocaleString("de-CH")} Sender geladen</h2>
                             <p className="text-sm text-muted-foreground">{categories.length} Kategorien · {exportableCount.toLocaleString("de-CH")} exportierbare Sender</p>
                         </div>
-                        <Button onClick={exportPlaylist}><Download className="size-4" /> {exportableCount.toLocaleString("de-CH")} Sender exportieren</Button>
+                        <div className="flex flex-wrap gap-2">
+                            <Button onClick={exportPlaylist}><Download className="size-4" /> {exportableCount.toLocaleString("de-CH")} Sender exportieren</Button>
+                            <Button variant="outline" onClick={() => void createExternalPlaylistLink()} disabled={shareLoading}>
+                                {shareLoading ? "Link wird erstellt…" : "M3U-Link für Tuvora erstellen"}
+                            </Button>
+                        </div>
                     </div>
+                    {shareError && <p role="alert" className="text-sm text-destructive">{shareError}</p>}
+                    {externalPlaylistUrl && (
+                        <div className="space-y-2 rounded-md border border-border p-3">
+                            <p className="text-sm font-medium">Dein persönlicher M3U-Link (gültig 1 Jahr)</p>
+                            <Input readOnly value={externalPlaylistUrl} onFocus={(event) => event.currentTarget.select()} aria-label="Persönlicher M3U-Link" />
+                            <Button variant="outline" className="w-full" onClick={() => void navigator.clipboard.writeText(externalPlaylistUrl)}>Link kopieren</Button>
+                            <p className="text-xs text-muted-foreground">Wer diesen Link besitzt, kann deine Live-TV-Playlist verwenden. Er enthält nur Live-TV, keine Filme oder Serien. Bewahre ihn privat auf.</p>
+                        </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-3">
                         <label className="text-sm font-medium" htmlFor="kool-category">Kategorie</label>
                         <select id="kool-category" value={selectedGroup} onChange={(event) => { setSelectedGroup(event.target.value); setVisibleCount(200); }} className="min-w-56 rounded-md border border-border bg-background px-3 py-2 text-sm">
