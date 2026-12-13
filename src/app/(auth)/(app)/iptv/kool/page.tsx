@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Download, ExternalLink, RefreshCw, Tv } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,26 @@ export default function KoolIPTVPage() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
     const [source, setSource] = useState<"vxparser" | "upload" | "url" | null>(null);
+    const [selectedGroup, setSelectedGroup] = useState("Alle Kategorien");
+    const [visibleCount, setVisibleCount] = useState(200);
+    const categories = useMemo(() => {
+        const counts = new Map<string, number>();
+        for (const channel of channels) {
+            const group = channel.group?.trim() || "Weitere Sender";
+            counts.set(group, (counts.get(group) || 0) + 1);
+        }
+        return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], "de"));
+    }, [channels]);
+    const filteredChannels = useMemo(
+        () => selectedGroup === "Alle Kategorien" ? channels : channels.filter((channel) => (channel.group?.trim() || "Weitere Sender") === selectedGroup),
+        [channels, selectedGroup]
+    );
+    const exportableCount = channels.filter((channel) => {
+        try {
+            const url = new URL(channel.url);
+            return url.protocol === "http:" || url.protocol === "https:";
+        } catch { return false; }
+    }).length;
 
     async function loadPlaylistFile(file?: File) {
         if (!file) return;
@@ -129,9 +149,9 @@ export default function KoolIPTVPage() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <h2 className="font-medium">{channels.length.toLocaleString("de-CH")} Sender geladen</h2>
-                            <p className="text-sm text-muted-foreground">Sendergruppen und vorhandene Logos/EPG-IDs werden übernommen.</p>
+                            <p className="text-sm text-muted-foreground">{categories.length} Kategorien · {exportableCount.toLocaleString("de-CH")} exportierbare Sender</p>
                         </div>
-                        <Button onClick={exportPlaylist}><Download className="size-4" /> M3U exportieren</Button>
+                        <Button onClick={exportPlaylist}><Download className="size-4" /> {exportableCount.toLocaleString("de-CH")} Sender exportieren</Button>
                     </div>
                     <div className="max-h-96 space-y-1 overflow-auto">
                         {channels.slice(0, 100).map((channel) => (
@@ -140,7 +160,8 @@ export default function KoolIPTVPage() {
                                 <span className="shrink-0 text-xs text-muted-foreground">{channel.group}</span>
                             </div>
                         ))}
-                        {channels.length > 100 && <p className="px-2 text-xs text-muted-foreground">Weitere {channels.length - 100} Sender in der exportierten Playlist.</p>}
+                        {filteredChannels.length > visibleCount && <Button variant="outline" className="w-full" onClick={() => setVisibleCount((count) => count + 200)}>Weitere {Math.min(200, filteredChannels.length - visibleCount)} Sender anzeigen ({filteredChannels.length - visibleCount} verbleibend)</Button>}
+                        <p className="px-2 text-xs text-muted-foreground">{filteredChannels.length.toLocaleString("de-CH")} Sender in dieser Auswahl. Der Export enthält immer alle {exportableCount.toLocaleString("de-CH")} gültigen Sender aus sämtlichen Kategorien.</p>}
                     </div>
                 </section>
             )}
