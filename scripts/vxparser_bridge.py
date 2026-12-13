@@ -184,6 +184,23 @@ async def _run_refresh_pipeline(run_id):
 
 async def _diagnose_live_sources():
     try:
+        # Inspect SKY BOX BOLLYWOOD's stored fallback without logging signed URLs.
+        connection = sqlite3.connect(common.db1, timeout=5)
+        try:
+            bollywood = connection.execute(
+                "SELECT id, hls, url FROM channel WHERE id = ?", (1931,)
+            ).fetchone()
+            if bollywood is not None:
+                print(
+                    f"[STREAM-DIAG] id=1931 has_hls={bool(bollywood[1])} "
+                    f"has_legacy_url={bool(bollywood[2])}",
+                    flush=True,
+                )
+            else:
+                print("[STREAM-DIAG] id=1931 channel_row_missing", flush=True)
+        finally:
+            connection.close()
+
         connection = sqlite3.connect(common.db1, timeout=5)
         connection.row_factory = sqlite3.Row
         rows = connection.execute(
