@@ -153,15 +153,22 @@ export default function KoolIPTVPage() {
                         </div>
                         <Button onClick={exportPlaylist}><Download className="size-4" /> {exportableCount.toLocaleString("de-CH")} Sender exportieren</Button>
                     </div>
-                    <div className="max-h-96 space-y-1 overflow-auto">
-                        {channels.slice(0, 100).map((channel) => (
+                    <div className="flex flex-wrap items-center gap-3">
+                        <label className="text-sm font-medium" htmlFor="kool-category">Kategorie</label>
+                        <select id="kool-category" value={selectedGroup} onChange={(event) => { setSelectedGroup(event.target.value); setVisibleCount(200); }} className="min-w-56 rounded-md border border-border bg-background px-3 py-2 text-sm">
+                            <option value="Alle Kategorien">Alle Kategorien ({channels.length.toLocaleString("de-CH")})</option>
+                            {categories.map(([group, count]) => <option key={group} value={group}>{group} ({count.toLocaleString("de-CH")})</option>)}
+                        </select>
+                    </div>
+                    <div className="max-h-[32rem] space-y-1 overflow-auto">
+                        {filteredChannels.slice(0, visibleCount).map((channel) => (
                             <div key={channel.id} className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-sm">
                                 <span className="min-w-0 truncate">{channel.name}</span>
                                 <span className="shrink-0 text-xs text-muted-foreground">{channel.group}</span>
                             </div>
                         ))}
                         {filteredChannels.length > visibleCount && <Button variant="outline" className="w-full" onClick={() => setVisibleCount((count) => count + 200)}>Weitere {Math.min(200, filteredChannels.length - visibleCount)} Sender anzeigen ({filteredChannels.length - visibleCount} verbleibend)</Button>}
-                        <p className="px-2 text-xs text-muted-foreground">{filteredChannels.length.toLocaleString("de-CH")} Sender in dieser Auswahl. Der Export enthält immer alle {exportableCount.toLocaleString("de-CH")} gültigen Sender aus sämtlichen Kategorien.</p>}
+                        <p className="px-2 text-xs text-muted-foreground">{filteredChannels.length.toLocaleString("de-CH")} Sender in dieser Auswahl. Der Export enthält immer alle {exportableCount.toLocaleString("de-CH")} gültigen Sender aus sämtlichen Kategorien.</p>
                     </div>
                 </section>
             )}
