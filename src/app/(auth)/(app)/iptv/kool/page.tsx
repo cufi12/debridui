@@ -14,7 +14,7 @@ export default function KoolIPTVPage() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
 
-    async function loadKoolPlaylist() {
+    async function loadPlaylistFile(file?: File) {\n        if (!file) return;\n        setError("");\n        if (file.size > 25 * 1024 * 1024) { setError("Die Playlist ist größer als 25 MB."); return; }\n        try {\n            const parsed = parseM3U(await file.text());\n            if (!parsed.length) throw new Error("In der Datei wurden keine gültigen HTTP(S)-Sender gefunden.");\n            setChannels(parsed);\n        } catch (cause) {\n            setError(cause instanceof Error ? cause.message : "M3U-Datei konnte nicht gelesen werden.");\n        }\n    }\n\n    async function loadKoolPlaylist() {
         const url = playlistUrl.trim();
         if (!/^https:\/\//i.test(url)) {
             setError("Bitte die HTTPS-M3U-Adresse aus deinem autorisierten Kool-Zugang eingeben.");
@@ -65,7 +65,7 @@ export default function KoolIPTVPage() {
                         Kool.to öffnen <ExternalLink className="size-3" />
                     </a>
                 </div>
-                <Input type="url" value={playlistUrl} onChange={(event) => setPlaylistUrl(event.target.value)} placeholder="https://… (deine autorisierte M3U-Adresse)" aria-label="Kool.to M3U-Adresse" />
+                <label className="block space-y-2 text-sm">\n                    <span className="font-medium">Oder vorhandene Kool-M3U-Datei importieren</span>\n                    <input type="file" accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl" onChange={(event) => void loadPlaylistFile(event.target.files?.[0])} className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-background file:px-3 file:py-2" />\n                </label>\n                <Input type="url" value={playlistUrl} onChange={(event) => setPlaylistUrl(event.target.value)} placeholder="https://… (deine autorisierte M3U-Adresse)" aria-label="Kool.to M3U-Adresse" />
                 <Button onClick={() => void loadKoolPlaylist()} disabled={loading || !playlistUrl.trim()} className="w-full">
                     <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />
                     {loading ? "Lädt Kool-Playlist…" : "Kool-Playlist laden"}
