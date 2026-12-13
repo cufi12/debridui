@@ -55,8 +55,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
             signal: AbortSignal.timeout(60000),
         });
 
-        if (upstream.status >= 300 && upstream.status < 400) {
-            const location = upstream.headers.get("location");
+        let currentUpstream = upstream;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            if (currentUpstream.status < 300 || currentUpstream.status >= 400) break;
+            const location = currentUpstream.headers.get("location");
             if (!location) {
                 return NextResponse.json(
                     { error: "VXParser hat eine unvollständige Stream-Weiterleitung geliefert." },
@@ -72,14 +74,12 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
             }
             console.info("[vxparser] Live-TV stream proxy redirect", {
                 streamId,
-                status: upstream.status,
+                attempt: attempt + 1,
+                status: currentUpstream.status,
                 targetHost: target.hostname,
                 via: "debridui-hls-proxy",
             });
 
-            // Do not send the player straight to the provider. That loses the
-            // headers needed by some Vavoo/CDN streams and leaves relative HLS
-            // segment URLs outside DebridUI's playlist rewriter.
             const providerHeaders = {
                 "User-Agent": "okhttp/4.11.0",
                 Referer: "https://vavoo.to/",
@@ -88,10 +88,6 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
             const proxyUrl = new URL("/api/iptv/stream", `http://127.0.0.1:${appPort}`);
             proxyUrl.searchParams.set("url", target.toString());
             proxyUrl.searchParams.set("headers", JSON.stringify(providerHeaders));
-            // Resolve the provider playlist through the local Next.js listener. Calling
-            // request.nextUrl.origin here makes the container call its own public Render
-            // HTTPS endpoint, which can fail during TLS handshakes. Loopback avoids that
-            // external TLS hop while preserving the shared SSRF checks and HLS rewriting.
             const proxied = await fetch(proxyUrl, {
                 cache: "no-store",
                 redirect: "manual",
@@ -99,9 +95,30 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
             });
             console.info("[vxparser] Live-TV HLS proxy result", {
                 streamId,
+                attempt: attempt + 1,
                 status: proxied.status,
                 contentType: proxied.headers.get("content-type") || "unknown",
             });
+
+            const retryableStatus = [403, 429, 500, 502, 503, 504].includes(proxied.status);
+            if (retryableStatus && attempt < 2) {
+                console.warn("[vxparser] Live-TV source failed; resolving a fresh source URL", {
+                    streamId,
+                    status: proxied.status,
+                    nextAttempt: attempt + 2,
+                });
+                await proxied.body?.cancel().catch(() => undefined);
+                await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 350 : 900));
+                // Ask VXParser for a fresh signed URL instead of repeatedly hitting
+                // a possibly expired or temporarily unhealthy CDN address.
+                currentUpstream = await fetch("http://127.0.0.1:8080/" + safePath, {
+                    cache: "no-store",
+                    redirect: "manual",
+                    signal: AbortSignal.timeout(60000),
+                });
+                continue;
+            }
+
             const responseHeaders = new Headers({
                 "Cache-Control": "no-store",
                 "X-Content-Type-Options": "nosniff",
