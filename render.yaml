@@ -10,4 +10,4 @@ services:
     dockerContext: .
     envVars:
       - key: VX_PARSER_ENABLED
-        value: "false"
+        value: "true"
