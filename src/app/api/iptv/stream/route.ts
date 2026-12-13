@@ -82,12 +82,27 @@ async function fetchUpstream(
         const headers = new Headers({ Accept: "*/*", "User-Agent": "Mozilla/5.0 DebridUI IPTV" });
         for (const [name, value] of Object.entries(providerHeaders)) headers.set(name, value);
         if (range) headers.set("Range", range);
-        const response = await fetch(target, {
-            headers,
-            cache: "no-store",
-            redirect: "manual",
-            signal: AbortSignal.timeout(30000),
-        });
+        let response: Response | null = null;
+        // Retry transient upstream failures for manifests and media segments.
+        // Do not retry 403 here: the VXParser live route can obtain a fresh
+        // signed source URL for manifests, while segment URLs cannot be re-resolved.
+        for (let attempt = 0; attempt < 3; attempt++) {
+            response = await fetch(target, {
+                headers,
+                cache: "no-store",
+                redirect: "manual",
+                signal: AbortSignal.timeout(30000),
+            });
+            if (![429, 500, 502, 503, 504].includes(response.status) || attempt === 2) break;
+            console.warn("[IPTV-PROXY] transient upstream response; retrying", {
+                host: target.hostname,
+                status: response.status,
+                attempt: attempt + 1,
+            });
+            await response.body?.cancel().catch(() => undefined);
+            await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 250 : 750));
+        }
+        if (!response) throw new Error("Der IPTV-Anbieter hat keine Antwort geliefert.");
         if (![301, 302, 303, 307, 308].includes(response.status)) return { response, finalUrl: target };
         const location = response.headers.get("location");
         if (!location || redirects === 5) throw new Error("Zu viele oder ungültige Weiterleitungen des Anbieters.");
