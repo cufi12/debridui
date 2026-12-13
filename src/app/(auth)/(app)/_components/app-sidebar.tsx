@@ -28,6 +28,11 @@ const data = {
             icon: Tv,
         },
         {
+            title: "Kool.to IPTV",
+            url: "/iptv/kool",
+            icon: Tv,
+        },
+        {
             title: "WATCHED IPTV",
             url: "/iptv/watched",
             icon: Tv,
