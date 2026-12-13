@@ -19,23 +19,22 @@ function m3uAttribute(value: unknown): string {
 
 /**
  * Build a compact live-TV-only playlist from VXParser's Xtream API.
- * The upstream get.php endpoint also includes thousands of VOD entries,
- * which made the full M3U exceed DebridUI's request timeout.
+ * Keep the audit lookup best-effort: it must never hold up the sender list.
  */
 export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: string): Promise<string> {
     const apiBase = "http://127.0.0.1:8080/player_api.php?username=debridui&password=pass&action=";
     const [categoriesResponse, streamsResponse, auditResponse] = await Promise.all([
         fetch(apiBase + "get_live_categories", {
             cache: "no-store",
-            signal: AbortSignal.timeout(15000),
+            signal: AbortSignal.timeout(25000),
         }),
         fetch(apiBase + "get_live_streams", {
             cache: "no-store",
-            signal: AbortSignal.timeout(15000),
+            signal: AbortSignal.timeout(25000),
         }),
         fetch("http://127.0.0.1:8080/debridui/audit/unplayable", {
             cache: "no-store",
-            signal: AbortSignal.timeout(5000),
+            signal: AbortSignal.timeout(1500),
         }).catch(() => null),
     ]);
 
@@ -50,7 +49,7 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
     }
 
     // Hide only channels that failed all three manifest/segment audit attempts.
-    // Unchecked and transiently failing channels remain available in the playlist.
+    // The audit lookup is optional; an unavailable or slow audit keeps channels visible.
     let excludedIds = new Set<string>();
     if (auditResponse?.ok) {
         try {
