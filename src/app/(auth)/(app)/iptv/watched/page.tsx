@@ -2,11 +2,10 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownToLine, RefreshCw, Tv } from "lucide-react";
+import { ArrowDownToLine, ExternalLink, RefreshCw, Tv } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { parseM3U } from "@/lib/iptv/m3u";
 
 type WatchedAddon = {
     id?: string;
@@ -20,6 +19,22 @@ type IptvAddon = WatchedAddon & {
     supportsIptvAction: boolean;
 };
 
+const BUILT_IN_SOURCES = [
+    {
+        id: "vavoo",
+        name: "Vavoo.to",
+        domain: "https://vavoo.to/",
+        apiDomain: "kool.to",
+        description: "Live-TV-Katalog nach Ländern und Sendergruppen.",
+    },
+    {
+        id: "kool",
+        name: "Kool.to",
+        domain: "https://kool.to/",
+        apiDomain: "kool.to",
+        description: "MediaHubMX-Katalog- und Auflösungsdienst für Live-TV.",
+    },
+];
 
 export default function WatchedIPTVPage() {
     const router = useRouter();
@@ -55,7 +70,6 @@ export default function WatchedIPTVPage() {
         }
     }
 
-
     function usePlaylist(addon: IptvAddon) {
         if (!addon.playlistUrl) return;
         try {
@@ -70,13 +84,37 @@ export default function WatchedIPTVPage() {
 
     return (
         <div className="space-y-6">
-            <PageHeader title="WATCHED IPTV" description="Vavoo.to und Kool.to als Live-TV-Quellen prüfen und die WATCHED-/MediaURL-Anbindung weiterentwickeln – ohne Xtream-Zugangsdaten." />
+            <PageHeader title="Live-TV · Vavoo / Kool" description="Vavoo.to und Kool.to sind feste Quellen in DebridUI – unabhängig von der WATCHED-Repository-Suche und ohne Xtream-Zugangsdaten." />
 
+            <section className="space-y-3">
+                <div>
+                    <h2 className="font-semibold">Eingebaute Live-TV-Quellen</h2>
+                    <p className="text-sm text-muted-foreground">Diese beiden Quellen bleiben dauerhaft hier verfügbar.</p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                    {BUILT_IN_SOURCES.map((source) => (
+                        <article key={source.id} className="space-y-3 rounded-xl border border-border/60 p-4">
+                            <div className="flex items-center gap-3">
+                                <Tv className="size-5 shrink-0 text-muted-foreground" />
+                                <div>
+                                    <h3 className="font-medium">{source.name}</h3>
+                                    <p className="text-xs text-muted-foreground">{source.domain}</p>
+                                </div>
+                            </div>
+                            <p className="text-sm text-muted-foreground">{source.description}</p>
+                            <p className="text-xs text-muted-foreground">Quelle eingebaut · Senderkatalog/Wiedergabe noch nicht verbunden</p>
+                            <a className="inline-flex items-center gap-2 text-sm underline underline-offset-4" href={source.domain} target="_blank" rel="noreferrer">
+                                Portal öffnen <ExternalLink className="size-3" />
+                            </a>
+                        </article>
+                    ))}
+                </div>
+            </section>
 
             <section className="space-y-3 rounded-xl border border-border/60 p-4">
                 <div className="space-y-1">
-                    <h2 className="font-medium">WATCHED-Repository</h2>
-                    <p className="text-sm text-muted-foreground">Repository-Adresse eingeben oder das offizielle WATCHED-Repository verwenden.</p>
+                    <h2 className="font-medium">WATCHED-Repository (optional)</h2>
+                    <p className="text-sm text-muted-foreground">Zusätzliche MediaURL-Add-ons entdecken. Vavoo.to und Kool.to benötigen diese Suche nicht.</p>
                 </div>
                 <Input value={repositoryUrl} onChange={(event) => setRepositoryUrl(event.target.value)} placeholder="https://addons.watched.com" />
                 <Button onClick={discover} disabled={loading || !repositoryUrl.trim()}>
@@ -90,7 +128,7 @@ export default function WatchedIPTVPage() {
 
             {iptv.length > 0 && (
                 <section className="space-y-3">
-                    <h2 className="font-semibold">IPTV-Add-ons</h2>
+                    <h2 className="font-semibold">WATCHED-IPTV-Add-ons</h2>
                     {iptv.map((addon, index) => (
                         <article key={addon.id || index} className="flex flex-col gap-3 rounded-xl border border-border/60 p-4 sm:flex-row sm:items-center sm:justify-between">
                             <div className="flex min-w-0 items-start gap-3">
@@ -129,7 +167,7 @@ export default function WatchedIPTVPage() {
             )}
 
             <p className="text-xs text-muted-foreground">
-                Ziel sind die Live-TV-Kataloge von Vavoo.to und Kool.to. Die bisherige WATCHED-Erkennung liest MediaURL-Add-on-Metadaten; sie kann diese Portale noch nicht automatisch als abspielbare Senderquelle auflösen. Eine Anbindung wird nur über unterstützte, rechtmässige Schnittstellen umgesetzt – ohne Signatur- oder Pay-TV-Schutz zu umgehen.
+                Für den echten Senderkatalog und HLS-Auflösung wird ein autorisierter MediaHubMX-Zugriff benötigt. DebridUI wird keine fremden App-Identitäten vortäuschen und keine Pay-TV-Sperren umgehen. Sobald eine unterstützte Zugriffsmethode verfügbar ist, werden Länder, Kategorien, Senderlogos, EPG und M3U-Export daran angebunden.
             </p>
         </div>
     );
