@@ -56,7 +56,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
         });
 
         let currentUpstream = upstream;
-        for (let attempt = 0; attempt < 3; attempt++) {
+        for (let attempt = 0; attempt < 5; attempt++) {
             if (currentUpstream.status < 300 || currentUpstream.status >= 400) break;
             const location = currentUpstream.headers.get("location");
             if (!location) {
@@ -101,14 +101,15 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
             });
 
             const retryableStatus = [403, 429, 500, 502, 503, 504].includes(proxied.status);
-            if (retryableStatus && attempt < 2) {
+            if (retryableStatus && attempt < 4) {
                 console.warn("[vxparser] Live-TV source failed; resolving a fresh source URL", {
                     streamId,
                     status: proxied.status,
                     nextAttempt: attempt + 2,
+                    maxAttempts: 5,
                 });
                 await proxied.body?.cancel().catch(() => undefined);
-                await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 350 : 900));
+                await new Promise((resolve) => setTimeout(resolve, [500, 1000, 1500, 2000][attempt]));
                 // Ask VXParser for a fresh signed URL instead of repeatedly hitting
                 // a possibly expired or temporarily unhealthy CDN address.
                 currentUpstream = await fetch("http://127.0.0.1:8080/" + safePath, {
