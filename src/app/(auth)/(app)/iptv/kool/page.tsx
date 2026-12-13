@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, ExternalLink, RefreshCw, Tv } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ export default function KoolIPTVPage() {
     const [channels, setChannels] = useState<IPTVChannel[]>([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const [source, setSource] = useState<"vxparser" | "upload" | "url" | null>(null);
 
     async function loadPlaylistFile(file?: File) {
         if (!file) return;
@@ -22,6 +23,7 @@ export default function KoolIPTVPage() {
             const parsed = parseM3U(await file.text());
             if (!parsed.length) throw new Error("In der Datei wurden keine gültigen HTTP(S)-Sender gefunden.");
             setChannels(parsed);
+            setSource("upload");
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : "M3U-Datei konnte nicht gelesen werden.");
         }
@@ -45,12 +47,40 @@ export default function KoolIPTVPage() {
             const parsed = parseM3U(text);
             if (!parsed.length) throw new Error("Die Adresse lieferte keine abspielbaren M3U-Sender. Eine Portal-Webseite ist keine M3U-Playlist.");
             setChannels(parsed);
+            setSource("url");
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : "Playlist konnte nicht geladen werden.");
         } finally {
             setLoading(false);
         }
     }
+
+    async function loadFromVxParser() {
+        setLoading(true);
+        setError("");
+        try {
+            const response = await fetch("/api/iptv/vxparser/playlist", { cache: "no-store" });
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({})) as { error?: string };
+                throw new Error(data.error || "Der konfigurierte VXParser-Katalog ist derzeit nicht erreichbar.");
+            }
+            const playlist = await response.text();
+            const parsed = parseM3U(playlist);
+            if (!parsed.length) throw new Error("VXParser hat keine gültigen Live-TV-Sender geliefert.");
+            setChannels(parsed);
+            setSource("vxparser");
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "VXParser-Katalog konnte nicht geladen werden.");
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    useEffect(() => {
+        void loadFromVxParser();
+        // Load the configured VXParser catalog when this page opens.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     function exportPlaylist() {
         const content = exportBundleM3U(channels);
@@ -65,7 +95,7 @@ export default function KoolIPTVPage() {
 
     return (
         <div className="mx-auto w-full max-w-6xl space-y-4 pb-16">
-            <PageHeader icon={Tv} title="Kool.to IPTV" description="Kool-Playlist direkt in DebridUI laden und als M3U exportieren" />
+            <PageHeader icon={Tv} title="Kool.to IPTV" description="Kool-/Live-TV-Sender über den verbundenen VXParser automatisch laden und als M3U exportieren" />
             <section className="space-y-3 rounded-lg border border-border/60 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -78,6 +108,11 @@ export default function KoolIPTVPage() {
                         Kool.to öffnen <ExternalLink className="size-3" />
                     </a>
                 </div>
+                <Button onClick={() => void loadFromVxParser()} disabled={loading} variant="default" className="w-full">
+                    <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />
+                    {loading ? "VXParser-Katalog wird geladen…" : "Sender automatisch über VXParser laden"}
+                </Button>
+                {source === "vxparser" && <p className="text-sm text-muted-foreground">Senderliste direkt aus dem in DebridUI konfigurierten VXParser geladen.</p>}
                 <label className="block space-y-2 text-sm">
                     <span className="font-medium">Oder vorhandene Kool-M3U-Datei importieren</span>
                     <input type="file" accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl" onChange={(event) => void loadPlaylistFile(event.target.files?.[0])} className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-background file:px-3 file:py-2" />
@@ -110,7 +145,7 @@ export default function KoolIPTVPage() {
                 </section>
             )}
             <p className="text-xs text-muted-foreground">
-                Hinweis: Für kool.to ist keine öffentliche, dokumentierte M3U-URL oder unterstützte direkte Katalogschnittstelle bestätigt. DebridUI verwendet deshalb nur eine Playlist-Adresse, die für deinen Zugang ausdrücklich bereitgestellt wurde. Keine Zugangssperren oder Signaturen werden umgangen.
+                Hinweis: Der automatische Import nutzt den bereits in DebridUI verbundenen VXParser und dessen konfigurierten Senderkatalog. Die direkte Kool-Katalogauflösung muss dort für deinen autorisierten Zugang eingerichtet sein. Alternativ kannst du weiterhin eine autorisierte M3U-Adresse oder Datei importieren.
             </p>
         </div>
     );
