@@ -129,42 +129,54 @@ export async function GET(request: NextRequest) {
     }
 
     try {
-        // MediaURL servers return endpoint URLs (not addon IDs). Resolve them
-        // relative to the SDK's /server base path, then request each addon manifest.
-        const requestBody = { language: "de", region: "CH", clientVersion: "2.0.0" };
-        let server: unknown;
-        const legacyServerUrl = new URL(base);
-        legacyServerUrl.pathname = (legacyServerUrl.pathname.endsWith("/") ? legacyServerUrl.pathname.slice(0, -1) : legacyServerUrl.pathname) + "/addon.watched";
-        legacyServerUrl.search = "";
-        try {
-            // Official MediaURL client legacy discovery route:
-            // GET /addon.watched?data=<serialized AddonRequest>
-            server = await requestLegacyServer(legacyServerUrl, requestBody);
-        } catch {
-            // Newer repositories use POST /mediaurl.json.
-            server = await requestJson(actionUrl(base, "addon"), requestBody);
-        }
+        const requestBody = { language: "de", region: "CH", clientVersion: "2.4.0" };
+        const rootLegacyUrl = new URL(base);
+        rootLegacyUrl.pathname = (rootLegacyUrl.pathname.endsWith("/") ? rootLegacyUrl.pathname.slice(0, -1) : rootLegacyUrl.pathname) + "/addon.watched";
+        rootLegacyUrl.search = "";
+        const rootResponse = await requestLegacyServer(rootLegacyUrl, requestBody);
 
-        if (!server || typeof server !== "object" ||
-            (server as { type?: unknown }).type !== "server" ||
-            !Array.isArray((server as { addons?: unknown }).addons)) {
-            return NextResponse.json({ error: "Die Adresse liefert keine gültige MediaURL-/WATCHED-Serverliste." }, { status: 422 });
-        }
+        let endpointEntries: string[] = [];
+        let serverBase: URL | null = null;
+        const rootObject = rootResponse && typeof rootResponse === "object" && !Array.isArray(rootResponse)
+            ? rootResponse as Record<string, unknown>
+            : null;
 
-        const serverUrl = new URL("server", base.toString().endsWith("/") ? base : new URL(base.toString() + "/"));
-        const entries = (server as { addons: unknown[] }).addons
-            .filter((entry): entry is string => typeof entry === "string" && entry.length > 0 && entry.length <= 2048)
-            .slice(0, MAX_ADDONS);
-
-        const loaded = await Promise.all(entries.map(async (entry) => {
-            try {
-                const addonEndpoint = endpointFromServerEntry(entry, serverUrl);
-                await validateUrl(addonEndpoint);
-                const metadata = await requestJson(actionUrl(addonEndpoint, "addon"), {
-                    language: "de",
-                    region: "CH",
-                    clientVersion: "2.0.0",
+        if (rootObject?.type === "server" && Array.isArray(rootObject.addons)) {
+            serverBase = new URL("server", rootLegacyUrl);
+            endpointEntries = rootObject.addons.filter((entry): entry is string => typeof entry === "string" && entry.length > 0 && entry.length <= 2048);
+        } else if (rootObject && typeof rootObject.id === "string") {
+            // Legacy repositories are returned as ordinary add-on manifests with type="repository".
+            // The official client then calls the repository action on the same endpoint.
+            if (rootObject.type === "repository") {
+                const repositoryUrl = new URL(base);
+                repositoryUrl.pathname = (repositoryUrl.pathname.endsWith("/") ? repositoryUrl.pathname.slice(0, -1) : repositoryUrl.pathname) + "/repository.watched";
+                repositoryUrl.search = "";
+                const repositoryResponse = await requestLegacyServer(repositoryUrl, requestBody);
+                if (!Array.isArray(repositoryResponse)) {
+                    throw new Error("Das WATCHED-Repository lieferte keine Add-on-Liste.");
+                }
+                const repoEndpoints = repositoryResponse.flatMap((item) => {
+                    if (!item || typeof item !== "object") return [];
+                    const addon = item as Record<string, unknown>;
+                    const rawEndpoints = Array.isArray(addon.endpoints) ? addon.endpoints : [];
+                    return rawEndpoints.filter((endpoint): endpoint is string => typeof endpoint === "string" && endpoint.length > 0 && endpoint.length <= 2048);
                 });
+                endpointEntries = repoEndpoints.map((endpoint) => new URL(endpoint, base).toString());
+            } else {
+                endpointEntries = [base.toString()];
+            }
+        } else {
+            throw new Error("Die Adresse liefert weder ein MediaURL-Serverobjekt noch ein gültiges Repository-Add-on.");
+        }
+
+        const loaded = await Promise.all(endpointEntries.slice(0, MAX_ADDONS).map(async (entry) => {
+            try {
+                const addonEndpoint = serverBase ? endpointFromServerEntry(entry, serverBase) : endpointFromServerEntry(entry, base);
+                await validateUrl(addonEndpoint);
+                const addonUrl = new URL(addonEndpoint);
+                addonUrl.pathname = (addonUrl.pathname.endsWith("/") ? addonUrl.pathname.slice(0, -1) : addonUrl.pathname) + "/addon.watched";
+                addonUrl.search = "";
+                const metadata = await requestLegacyServer(addonUrl, requestBody);
                 if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return null;
                 const addon = metadata as Record<string, unknown>;
                 const actions = Array.isArray(addon.actions) ? addon.actions.filter((a): a is string => typeof a === "string") : [];
@@ -181,7 +193,7 @@ export async function GET(request: NextRequest) {
                     description: localizedText(addon.description),
                     version: typeof addon.version === "string" ? addon.version : null,
                     type: hasIptvCatalog ? "iptv" : "mediaurl",
-                    supportsIptvAction: actions.includes("catalog") && hasIptvCatalog,
+                    supportsIptvAction: actions.includes("iptv") || (actions.includes("catalog") && hasIptvCatalog),
                     actions,
                     itemTypes,
                     catalogs: catalogs.map((catalog) => ({
@@ -199,10 +211,10 @@ export async function GET(request: NextRequest) {
         const iptv = addons.filter((addon) => addon.type === "iptv");
         return NextResponse.json({
             repository: { url: base.toString(), name: "MediaURL / WATCHED Repository" },
-            discovered: entries.length,
+            discovered: endpointEntries.length,
             addons: addons.map(({ id, name, description, version, type }) => ({ id, name, description, version, type })),
             iptv,
-            note: "Add-on-Endpunkte werden gemäss MediaURL-Client relativ zu /server aufgelöst. Katalog-Aktionen benötigen den gültigen MediaURL-Signaturwert des Clients.",
+            note: "Repository- und Add-on-Endpunkte werden über das Legacy-WATCHED-Protokoll geladen. Dynamische Kataloge benötigen gegebenenfalls Signatur- und Task-Verarbeitung.",
         }, { headers: { "Cache-Control": "no-store" } });
     } catch (error) {
         return NextResponse.json({ error: error instanceof Error ? error.message : "MediaURL-/WATCHED-Repository konnte nicht geladen werden." }, { status: 502 });
