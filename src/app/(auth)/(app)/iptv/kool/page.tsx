@@ -102,6 +102,21 @@ export default function KoolIPTVPage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    function openInVlc(event: React.MouseEvent<HTMLAnchorElement>, streamUrl: string) {
+        // Android browsers can hand an ACTION_VIEW intent to the installed VLC app.
+        if (/Android/i.test(navigator.userAgent)) {
+            event.preventDefault();
+            try {
+                const stream = new URL(streamUrl);
+                const fallback = encodeURIComponent(streamUrl);
+                const intent = `intent://${stream.host}${stream.pathname}${stream.search}#Intent;scheme=${stream.protocol.slice(0, -1)};package=org.videolan.vlc;type=application/vnd.apple.mpegurl;S.browser_fallback_url=${fallback};end`;
+                window.location.href = intent;
+            } catch {
+                window.location.href = streamUrl;
+            }
+        }
+    }
+
     function exportPlaylist() {
         const content = exportBundleM3U(channels);
         const blob = new Blob([content], { type: "audio/x-mpegurl;charset=utf-8" });
@@ -160,7 +175,7 @@ export default function KoolIPTVPage() {
                             {categories.map(([group, count]) => <option key={group} value={group}>{group} ({count.toLocaleString("de-CH")})</option>)}
                         </select>
                     </div>
-                    <p className="text-xs text-muted-foreground">„In VLC öffnen“ übergibt die Stream-Adresse an dein Gerät. Ob VLC direkt startet, hängt davon ab, ob dein Betriebssystem VLC als Player für Netzwerkstreams zugeordnet hat.</p>
+                    <p className="text-xs text-muted-foreground">Unter Android wird VLC per App-Intent gestartet. Falls VLC nicht installiert ist oder Android den Start blockiert, bleibt die Stream-Adresse als Fallback verfügbar.</p>
                     <div className="max-h-[32rem] space-y-1 overflow-auto">
                         {filteredChannels.slice(0, visibleCount).map((channel) => (
                             <div key={channel.id} className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-sm hover:bg-muted/50">
@@ -170,9 +185,10 @@ export default function KoolIPTVPage() {
                                 </div>
                                 <a
                                     href={channel.url}
+                                    onClick={(event) => openInVlc(event, channel.url)}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    title={`Stream für VLC oder externen Player öffnen: ${channel.name}`}
+                                    title={`Stream mit VLC öffnen: ${channel.name}`}
                                     className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-accent"
                                 >
                                     <Play className="size-3.5" />
