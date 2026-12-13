@@ -11,17 +11,26 @@ type LiveStream = {
     category_id?: string | number;
 };
 
+type LiveCatalog = {
+    categories: LiveCategory[];
+    streams: LiveStream[];
+    excludedIds: Set<string>;
+    loadedAt: number;
+};
+
+// Keep the expensive sidecar catalog in this Node process. Playlist URLs are
+// assembled per request because their signed proxy token is user-specific.
+const CATALOG_TTL_MS = 5 * 60 * 1000;
+let cachedCatalog: LiveCatalog | null = null;
+let catalogRefresh: Promise<LiveCatalog> | null = null;
+
 function m3uAttribute(value: unknown): string {
     return String(value ?? "")
-        .replace(/["\r\n]/g, " ")
+        .replace(/["\\r\\n]/g, " ")
         .trim();
 }
 
-/**
- * Build a compact live-TV-only playlist from VXParser's Xtream API.
- * Keep the audit lookup best-effort: it must never hold up the sender list.
- */
-export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: string): Promise<string> {
+async function loadLiveCatalog(): Promise<LiveCatalog> {
     const apiBase = "http://127.0.0.1:8080/player_api.php?username=debridui&password=pass&action=";
     const [categoriesResponse, streamsResponse, auditResponse] = await Promise.all([
         fetch(apiBase + "get_live_categories", {
@@ -48,8 +57,6 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
         throw new Error("VXParser hat keine Live-Sender geliefert.");
     }
 
-    // Hide only channels that failed all three manifest/segment audit attempts.
-    // The audit lookup is optional; an unavailable or slow audit keeps channels visible.
     let excludedIds = new Set<string>();
     if (auditResponse?.ok) {
         try {
@@ -65,6 +72,49 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
             // Keep the full catalog if audit metadata is temporarily unreadable.
         }
     }
+
+    return { categories, streams, excludedIds, loadedAt: Date.now() };
+}
+
+function refreshLiveCatalog(): Promise<LiveCatalog> {
+    if (!catalogRefresh) {
+        catalogRefresh = loadLiveCatalog()
+            .then((catalog) => {
+                cachedCatalog = catalog;
+                return catalog;
+            })
+            .finally(() => {
+                catalogRefresh = null;
+            });
+    }
+    return catalogRefresh;
+}
+
+async function getLiveCatalog(): Promise<LiveCatalog> {
+    if (cachedCatalog && Date.now() - cachedCatalog.loadedAt < CATALOG_TTL_MS) {
+        return cachedCatalog;
+    }
+
+    // Serve the last good catalog immediately while refreshing it in the
+    // background. A temporary sidecar timeout must not blank the playlist.
+    if (cachedCatalog) {
+        void refreshLiveCatalog().catch((error) => {
+            console.warn("[vxparser] Background catalog refresh failed; keeping last good catalog", error);
+        });
+        return cachedCatalog;
+    }
+
+    // Cold start: there is no safe playlist to serve until the first catalog
+    // has been loaded. Concurrent callers share this one refresh operation.
+    return refreshLiveCatalog();
+}
+
+/**
+ * Build a compact live-TV-only playlist. Catalog data is cached for five
+ * minutes; stale data remains available while a refresh runs in the background.
+ */
+export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: string): Promise<string> {
+    const { categories, streams, excludedIds } = await getLiveCatalog();
 
     const categoryNames = new Map<string, string>();
     for (const category of categories) {
@@ -101,5 +151,5 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
     if (lines.length === 1) {
         throw new Error("VXParser hat keine gültigen Live-Sender geliefert.");
     }
-    return lines.join("\n");
+    return lines.join("\\n");
 }
