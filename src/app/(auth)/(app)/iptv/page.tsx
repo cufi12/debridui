@@ -515,16 +515,24 @@ export default function IPTVPage() {
 
     return (
         <div className="mx-auto w-full max-w-6xl space-y-4 pb-16">
-            <PageHeader icon={Tv} title="IPTV" description="Live-TV aus deiner M3U-Playlist" />
+            <PageHeader icon={Tv} title="IPTV" description="Live-TV und Senderlisten" />
+            <section className="rounded-lg border border-primary/30 bg-primary/5 p-4 space-y-2">
+                <div className="font-medium">Kein Xtream-Benutzername oder Passwort?</div>
+                <p className="text-sm text-muted-foreground">
+                    Dann öffne WATCHED. Dort werden verfügbare Add-ons gesucht – du brauchst dafür keine Xtream-Zugangsdaten.
+                </p>
+                <Button asChild className="w-full">
+                    <a href="/iptv/watched">WATCHED öffnen</a>
+                </Button>
+            </section>
             <p className="text-xs text-muted-foreground">
-                Verbinde eine eigene autorisierte M3U- oder Xtream-Quelle. Zugangsdaten für Xtream werden nur für diesen
-                Abruf im Arbeitsspeicher verwendet und nicht im Browser gespeichert.
+                M3U und Xtream sind zusätzliche Importmöglichkeiten, wenn du bereits eine eigene Playlist oder Anbieter-Zugangsdaten hast.
             </p>
             {(!channels.length || showSettings) && (
                 <section className="rounded-lg border border-border/60 p-4 space-y-3">
-                    <h2 className="font-medium">Playlist verbinden</h2>
+                    <h2 className="font-medium">Andere Quelle verbinden (optional)</h2>
                     <p className="text-sm text-muted-foreground">
-                        Playlist- und EPG-Adressen werden nur lokal in diesem Browser gespeichert.
+                        Nur verwenden, wenn du bereits eine eigene M3U-Playlist oder Xtream-Zugangsdaten hast. Playlist- und EPG-Adressen werden lokal in diesem Browser gespeichert.
                     </p>
                     <div className="space-y-2 rounded-md border border-border/60 p-3">
                         <h3 className="text-sm font-medium">Xtream-Login</h3>
