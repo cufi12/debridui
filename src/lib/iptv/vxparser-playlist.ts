@@ -122,6 +122,18 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
             categoryNames.set(String(category.category_id), category.category_name);
         }
     }
+    if (categoryNames.size !== categories.length) {
+        const shape = categories.slice(0, 25).map((category) => ({
+            keys: Object.keys(category),
+            id: category.category_id ?? null,
+            name: typeof category.category_name === "string"
+                ? category.category_name.slice(0, 80)
+                : null,
+        }));
+        console.warn(
+            `[vxparser] category payload mismatch received=${categories.length} usable=${categoryNames.size} sample=${JSON.stringify(shape)}`
+        );
+    }
 
     let mappedStreams = 0;
     let unmappedStreams = 0;
