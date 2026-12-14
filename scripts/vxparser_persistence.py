@@ -65,7 +65,7 @@ def _restore_snapshot():
     if not payload.get("available") or not isinstance(payload.get("snapshot"), str):
         print("[vxparser-persistence] Saved catalog snapshot unavailable", flush=True)
         return False
-    compressed = base64.b64decode(payload["snapshot"], validate=True)
+    compressed = base64.b64decode("".join(payload["snapshot"].split()), validate=True)
     if not compressed or len(compressed) > MAX_COMPRESSED_BYTES:
         raise ValueError("Saved catalog snapshot size is invalid")
     raw = zlib.decompress(compressed)
