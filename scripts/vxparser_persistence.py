@@ -45,7 +45,17 @@ def _catalog_counts(path):
 
 def _restore_snapshot():
     target = os.path.abspath(common.db1)
-    response = requests.get(_snapshot_endpoint(), headers=_auth_headers(), timeout=(4, 25))
+    response = None
+    last_error = None
+    for attempt in range(30):
+        try:
+            response = requests.get(_snapshot_endpoint(), headers=_auth_headers(), timeout=(3, 10))
+            break
+        except requests.RequestException as exc:
+            last_error = exc
+            time.sleep(2)
+    if response is None:
+        raise RuntimeError(f"Snapshot endpoint did not become ready: {type(last_error).__name__}")
     if response.status_code == 404:
         print("[vxparser-persistence] No saved catalog snapshot yet", flush=True)
         return False
@@ -74,7 +84,14 @@ def _restore_snapshot():
                 raise ValueError("Saved SQLite snapshot has no live HLS channels")
         finally:
             check.close()
-        os.replace(temp_path, target)
+        source = sqlite3.connect(temp_path, timeout=10)
+        destination = sqlite3.connect(target, timeout=10)
+        try:
+            source.backup(destination, pages=1000, sleep=0.05)
+            destination.commit()
+        finally:
+            destination.close()
+            source.close()
         print(
             f"[vxparser-persistence] Restored catalog snapshot channels={counts[0]} "
             f"hls={counts[1]} legacy={counts[2]}",
