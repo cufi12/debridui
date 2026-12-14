@@ -9,7 +9,7 @@ export const maxDuration = 60;
 
 function authorized(request: Request): boolean {
     const expectedValue = process.env.VXPARSER_REFRESH_SECRET;
-    const suppliedValue = request.headers.get("authorization")?.replace(/^Bearer\\s+/i, "");
+    const suppliedValue = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
     if (!expectedValue || !suppliedValue) return false;
     const expected = Buffer.from(expectedValue);
     const supplied = Buffer.from(suppliedValue);
