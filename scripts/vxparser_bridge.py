@@ -10,7 +10,7 @@ import sqlite3
 import os
 from urllib.parse import urlsplit, parse_qsl
 import api
-from scripts import vxparser_persistence
+import vxparser_persistence
 
 # Live-TV is withheld until the initial DB fill and playlist generation both finish.
 _catalog_ready = False
