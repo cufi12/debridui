@@ -26,7 +26,7 @@ let catalogRefresh: Promise<LiveCatalog> | null = null;
 
 function m3uAttribute(value: unknown): string {
     return String(value ?? "")
-        .replace(/["\\r\\n]/g, " ")
+        .replace(/["\r\n]/g, " ")
         .trim();
 }
 
@@ -122,6 +122,16 @@ export async function createVxParserLivePlaylist(proxyPrefix: string, epgUrl?: s
             categoryNames.set(String(category.category_id), category.category_name);
         }
     }
+
+    let mappedStreams = 0;
+    let unmappedStreams = 0;
+    for (const stream of streams) {
+        if (categoryNames.has(String(stream.category_id))) mappedStreams += 1;
+        else unmappedStreams += 1;
+    }
+    console.info(
+        `[vxparser] playlist category mapping categories=${categoryNames.size} mapped_streams=${mappedStreams} unmapped_streams=${unmappedStreams}`
+    );
 
     const safeEpgUrl = m3uAttribute(epgUrl);
     const lines = [safeEpgUrl ? `#EXTM3U url-tvg="${safeEpgUrl}" x-tvg-url="${safeEpgUrl}"` : "#EXTM3U"];
