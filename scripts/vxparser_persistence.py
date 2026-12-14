@@ -14,6 +14,7 @@ from api import app
 
 SNAPSHOT_URL_PATH = "/api/iptv/vxparser/catalog-snapshot"
 MAX_COMPRESSED_BYTES = 36 * 1024 * 1024
+_checkpoint_task = None
 
 
 def _snapshot_endpoint():
@@ -195,6 +196,7 @@ async def _checkpoint_loop():
 
 @app.on_event("startup")
 async def _restore_vxparser_catalog_snapshot():
+    global _checkpoint_task
     try:
         restored = await asyncio.to_thread(_restore_snapshot)
         if restored:
@@ -205,4 +207,7 @@ async def _restore_vxparser_catalog_snapshot():
             f"error={type(exc).__name__}",
             flush=True,
         )
-    asyncio.create_task(_checkpoint_loop(), name="vxparser-catalog-persistence")
+    if _checkpoint_task is None or _checkpoint_task.done():
+        _checkpoint_task = asyncio.create_task(
+            _checkpoint_loop(), name="vxparser-catalog-persistence"
+        )
