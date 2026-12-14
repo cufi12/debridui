@@ -118,7 +118,8 @@ async def _wait_for_process(process, label, deadline):
         if remaining <= 0:
             break
         await asyncio.to_thread(process.join, min(10, remaining))
-        elapsed = int(time.monotonic() - started)        if process.is_alive() and elapsed - last_heartbeat >= 30:
+        elapsed = int(time.monotonic() - started)
+        if process.is_alive() and elapsed - last_heartbeat >= 30:
             last_heartbeat = elapsed
             print(
                 f"[vxparser] Refresh stage still running stage={label} "
