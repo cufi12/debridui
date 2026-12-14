@@ -1,8 +1,10 @@
 """Restore and checkpoint the VXParser SQLite live catalog in the test Neon database."""
 import asyncio
 import base64
+import io
 import os
 import sqlite3
+import tarfile
 import tempfile
 import time
 import zlib
@@ -69,23 +71,72 @@ def _restore_snapshot():
     if not compressed or len(compressed) > MAX_COMPRESSED_BYTES:
         raise ValueError("Saved catalog snapshot size is invalid")
     raw = zlib.decompress(compressed)
-    fd, temp_path = tempfile.mkstemp(prefix="vxparser-restore-", suffix=".sqlite", dir="/tmp")
+    temp_paths = []
     try:
-        with os.fdopen(fd, "wb") as output:
-            output.write(raw)
-            output.flush()
-            os.fsync(output.fileno())
-        check = sqlite3.connect(temp_path, timeout=5)
+        # New snapshots are a tar archive containing both VXParser databases.
+        # Older snapshots contain only the channel SQLite file and remain readable.
+        if raw.startswith(b"SQLite format 3"):
+            fd, channel_path = tempfile.mkstemp(prefix="vxparser-restore-", suffix=".sqlite", dir="/tmp")
+            temp_paths.append(channel_path)
+            with os.fdopen(fd, "wb") as output:
+                output.write(raw)
+                output.flush()
+                os.fsync(output.fileno())
+            category_path = None
+        else:
+            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+                members = {member.name: member for member in archive.getmembers() if member.isfile()}
+                if "channels.sqlite" not in members or "categories.sqlite" not in members:
+                    raise ValueError("Saved catalog archive is missing a database")
+                channel_fd, channel_path = tempfile.mkstemp(prefix="vxparser-restore-channels-", suffix=".sqlite", dir="/tmp")
+                category_fd, category_path = tempfile.mkstemp(prefix="vxparser-restore-categories-", suffix=".sqlite", dir="/tmp")
+                temp_paths.extend([channel_path, category_path])
+                for name, fd, path in (
+                    ("channels.sqlite", channel_fd, channel_path),
+                    ("categories.sqlite", category_fd, category_path),
+                ):
+                    extracted = archive.extractfile(members[name])
+                    if extracted is None:
+                        raise ValueError("Saved catalog archive contains an unreadable database")
+                    with os.fdopen(fd, "wb") as output:
+                        output.write(extracted.read())
+                        output.flush()
+                        os.fsync(output.fileno())
+
+        check = sqlite3.connect(channel_path, timeout=5)
         try:
             integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
-                raise ValueError("Saved SQLite snapshot failed integrity check")
-            counts = _catalog_counts(temp_path)
+                raise ValueError("Saved channel database failed integrity check")
+            counts = _catalog_counts(channel_path)
             if counts[0] < 1 or counts[1] < 1:
                 raise ValueError("Saved SQLite snapshot has no live HLS channels")
         finally:
             check.close()
-        source = sqlite3.connect(temp_path, timeout=10)
+
+        if category_path:
+            check = sqlite3.connect(category_path, timeout=5)
+            try:
+                integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
+                if integrity != "ok":
+                    raise ValueError("Saved category database failed integrity check")
+                category_count = check.execute(
+                    "SELECT COUNT(*) FROM categories WHERE media_type='live'"
+                ).fetchone()[0]
+            finally:
+                check.close()
+            category_source = sqlite3.connect(category_path, timeout=10)
+            category_destination = sqlite3.connect(os.path.abspath(common.db0), timeout=10)
+            try:
+                category_source.backup(category_destination, pages=1000, sleep=0.05)
+                category_destination.commit()
+            finally:
+                category_destination.close()
+                category_source.close()
+        else:
+            category_count = 0
+
+        source = sqlite3.connect(channel_path, timeout=10)
         destination = sqlite3.connect(target, timeout=10)
         try:
             source.backup(destination, pages=1000, sleep=0.05)
@@ -95,39 +146,62 @@ def _restore_snapshot():
             source.close()
         print(
             f"[vxparser-persistence] Restored catalog snapshot channels={counts[0]} "
-            f"hls={counts[1]} legacy={counts[2]}",
+            f"hls={counts[1]} legacy={counts[2]} live_categories={category_count}",
             flush=True,
         )
         return True
     finally:
-        if os.path.exists(temp_path):
-            os.unlink(temp_path)
+        for temp_path in temp_paths:
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)
 
 
 def _create_consistent_snapshot():
-    source_path = os.path.abspath(common.db1)
-    fd, temp_path = tempfile.mkstemp(prefix="vxparser-save-", suffix=".sqlite", dir="/tmp")
-    os.close(fd)
+    temp_paths = []
     try:
-        source = sqlite3.connect(source_path, timeout=10)
-        destination = sqlite3.connect(temp_path, timeout=10)
-        try:
-            source.backup(destination, pages=1000, sleep=0.05)
-            destination.commit()
-        finally:
-            destination.close()
-            source.close()
-        counts = _catalog_counts(temp_path)
-        if counts[0] < 1 or counts[1] < 1:
+        database_files = (
+            ("channels.sqlite", os.path.abspath(common.db1)),
+            ("categories.sqlite", os.path.abspath(common.db0)),
+        )
+        archive_buffer = io.BytesIO()
+        counts = None
+        category_count = 0
+        with tarfile.open(fileobj=archive_buffer, mode="w:") as archive:
+            for archive_name, source_path in database_files:
+                fd, temp_path = tempfile.mkstemp(prefix="vxparser-save-", suffix=".sqlite", dir="/tmp")
+                temp_paths.append(temp_path)
+                os.close(fd)
+                source = sqlite3.connect(source_path, timeout=10)
+                destination = sqlite3.connect(temp_path, timeout=10)
+                try:
+                    source.backup(destination, pages=1000, sleep=0.05)
+                    destination.commit()
+                finally:
+                    destination.close()
+                    source.close()
+                if archive_name == "channels.sqlite":
+                    counts = _catalog_counts(temp_path)
+                else:
+                    check = sqlite3.connect(temp_path, timeout=5)
+                    try:
+                        category_count = check.execute(
+                            "SELECT COUNT(*) FROM categories WHERE media_type='live'"
+                        ).fetchone()[0]
+                    finally:
+                        check.close()
+                archive.add(temp_path, arcname=archive_name, recursive=False)
+        if counts is None or counts[0] < 1 or counts[1] < 1:
             raise ValueError("Refusing to persist an empty live catalog")
-        with open(temp_path, "rb") as saved:
-            compressed = zlib.compress(saved.read(), level=6)
+        if category_count < 1:
+            raise ValueError("Refusing to persist a catalog without live categories")
+        compressed = zlib.compress(archive_buffer.getvalue(), level=6)
         if len(compressed) > MAX_COMPRESSED_BYTES:
             raise ValueError("Compressed catalog snapshot exceeds safe upload limit")
         return base64.b64encode(compressed).decode("ascii"), counts, len(compressed)
     finally:
-        if os.path.exists(temp_path):
-            os.unlink(temp_path)
+        for temp_path in temp_paths:
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)
 
 
 def _save_snapshot():
