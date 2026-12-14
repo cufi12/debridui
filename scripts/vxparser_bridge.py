@@ -10,6 +10,7 @@ import sqlite3
 import os
 from urllib.parse import urlsplit, parse_qsl
 import api
+from scripts import vxparser_persistence
 
 # Live-TV is withheld until the initial DB fill and playlist generation both finish.
 _catalog_ready = False
@@ -117,8 +118,7 @@ async def _wait_for_process(process, label, deadline):
         if remaining <= 0:
             break
         await asyncio.to_thread(process.join, min(10, remaining))
-        elapsed = int(time.monotonic() - started)
-        if process.is_alive() and elapsed - last_heartbeat >= 30:
+        elapsed = int(time.monotonic() - started)        if process.is_alive() and elapsed - last_heartbeat >= 30:
             last_heartbeat = elapsed
             print(
                 f"[vxparser] Refresh stage still running stage={label} "
@@ -239,7 +239,6 @@ async def _run_refresh_pipeline(run_id):
         if _catalog_ready:
             asyncio.get_running_loop().call_later(1, _schedule_live_audit, 50)
 
-
 async def _diagnose_live_sources():
     try:
         # Inspect and safely probe SKY BOX BOLLYWOOD's stored legacy TS fallback.
@@ -357,8 +356,7 @@ async def _diagnose_live_sources():
                             is_hls = manifest.lstrip().startswith(b"#EXTM3U")
                             print(
                                 f"[STREAM] source probe id={row['id']} status={response.status_code} "
-                                f"host={probe_host} content_type={response.headers.get('content-type', 'unknown')} "
-                                f"bytes={len(manifest)} hls={is_hls}",
+                                f"host={probe_host} content_type={response.headers.get('content-type', 'unknown')} "                                f"bytes={len(manifest)} hls={is_hls}",
                                 flush=True,
                             )
                             if is_hls:
@@ -477,8 +475,7 @@ async def _audit_all_live_sources(batch_size=25):
             chunks = []
             size = 0
             for chunk in response.iter_content(chunk_size=min(4096, limit)):
-                if not chunk:
-                    continue
+                if not chunk:                    continue
                 remaining = limit - size
                 chunks.append(chunk[:remaining])
                 size += min(len(chunk), remaining)
@@ -598,7 +595,6 @@ async def _audit_all_live_sources(batch_size=25):
         processed_this_batch = 0
         batch_results = []
         flush_lock = asyncio.Lock()
-
         async def flush_batch_results(force=False):
             async with flush_lock:
                 if not batch_results or (not force and len(batch_results) < 10):
@@ -717,8 +713,7 @@ async def _audit_all_live_sources(batch_size=25):
             _live_audit[status_name] += 1
             if status_name != "playable":
                 item = {"channel_id": channel_id, "stage": stage, "detail": str(detail)[:180]}
-                if len(_live_audit["failed_channels"]) < 250:
-                    _live_audit["failed_channels"].append(item)
+                if len(_live_audit["failed_channels"]) < 250:                    _live_audit["failed_channels"].append(item)
                 print(f"[STREAM-AUDIT] channel_id={channel_id} stage={stage} detail={detail}", flush=True)
             if _live_audit["checked"] % 25 == 0 or _live_audit["checked"] == _live_audit["total"]:
                 print(
@@ -837,8 +832,7 @@ async def _restore_empty_channel_catalog():
         _periodic_refresh_task = asyncio.create_task(
             _periodic_catalog_refresh(), name="vxparser-periodic-catalog-refresh"
         )
-        print("[vxparser] Automatic live catalog refresh scheduled every 12 hours", flush=True)
-    # Render's free web service has an ephemeral filesystem. After a restart
+        print("[vxparser] Automatic live catalog refresh scheduled every 12 hours", flush=True)    # Render's free web service has an ephemeral filesystem. After a restart
     # the upstream SQLite channel catalog may be empty, so rebuild it once.
     try:
         connection = sqlite3.connect(common.db1, timeout=5)
@@ -958,7 +952,6 @@ async def debridui_catalog_stats():
 
         def quote(name):
             return '"' + name.replace('"', '""') + '"'
-
         total = connection.execute("SELECT COUNT(*) FROM channel").fetchone()[0]
         hls_col = pick("hls")
         url_col = pick("url")
@@ -1077,8 +1070,7 @@ async def debridui_live_audit_unplayable():
     try:
         connection = sqlite3.connect(common.db1, timeout=5)
         try:
-            rows = connection.execute(
-                "SELECT channel_id FROM vx_live_audit_results "
+            rows = connection.execute(                "SELECT channel_id FROM vx_live_audit_results "
                 "WHERE attempts >= 3 AND ("
                 "status IN ('resolve_failed', 'manifest_failed', 'segment_failed') "
                 "OR stage IN ('resolver_timeout', 'manifest_timeout', 'segment_timeout')) "
