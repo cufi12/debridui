@@ -848,9 +848,11 @@ async def _restore_empty_channel_catalog():
         global _catalog_ready
         _catalog_ready = True
         print(f"[vxparser] Live channel catalog already contains {count} HLS channels; endpoints unlocked", flush=True)
-        # Resume any incomplete audit after a free-instance sleep/restart.
-        _schedule_live_audit(50)
-        print("[STREAM-AUDIT] startup batch scheduled", flush=True)
+        # Do not resume the live audit on the FastAPI event loop during startup.
+        # Its resolver performs synchronous upstream HTTP calls and can block
+        # player_api.php category/stream requests long enough to time out.
+        # Audits remain available through the explicit authenticated audit route.
+        print("[STREAM-AUDIT] startup audit deferred; live catalog endpoints prioritized", flush=True)
         return
     if not _refresh_lock.acquire(blocking=False):
         print("[vxparser] Initial channel catalog refresh skipped: another refresh is active", flush=True)
