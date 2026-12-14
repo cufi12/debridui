@@ -184,22 +184,59 @@ async def _run_refresh_pipeline(run_id):
 
 async def _diagnose_live_sources():
     try:
-        # Inspect SKY BOX BOLLYWOOD's stored fallback without logging signed URLs.
+        # Inspect and safely probe SKY BOX BOLLYWOOD's stored legacy TS fallback.
         connection = sqlite3.connect(common.db1, timeout=5)
+        legacy_url = None
         try:
             bollywood = connection.execute(
                 "SELECT id, hls, url FROM channel WHERE id = ?", (1931,)
             ).fetchone()
             if bollywood is not None:
+                legacy_url = bollywood[2]
                 print(
                     f"[STREAM-DIAG] id=1931 has_hls={bool(bollywood[1])} "
-                    f"has_legacy_url={bool(bollywood[2])}",
+                    f"has_legacy_url={bool(legacy_url)}",
                     flush=True,
                 )
             else:
                 print("[STREAM-DIAG] id=1931 channel_row_missing", flush=True)
         finally:
             connection.close()
+
+        if legacy_url:
+            try:
+                import json
+                import requests
+                # Use DebridUI's existing SSRF-checked proxy; never log the signed URL.
+                legacy_probe_url = legacy_url.split("|", 1)[0]
+                app_port = os.environ.get("PORT", "3000")
+                with requests.get(
+                    f"http://127.0.0.1:{app_port}/api/iptv/stream",
+                    params={
+                        "url": legacy_probe_url,
+                        "headers": json.dumps({
+                            "User-Agent": "okhttp/4.11.0",
+                            "Referer": "https://vavoo.to/",
+                        }),
+                    },
+                    stream=True,
+                    timeout=(5, 18),
+                ) as response:
+                    first_chunk = next(response.iter_content(chunk_size=1024), b"")
+                    print(
+                        f"[STREAM-DIAG] id=1931 legacy_ts_probe "
+                        f"status={response.status_code} "
+                        f"content_type={response.headers.get('content-type', 'unknown')} "
+                        f"bytes={len(first_chunk)} "
+                        f"looks_hls={first_chunk.lstrip().startswith(b'#EXTM3U')}",
+                        flush=True,
+                    )
+            except Exception as probe_error:
+                print(
+                    f"[STREAM-DIAG] id=1931 legacy_ts_probe_failed "
+                    f"error={type(probe_error).__name__}",
+                    flush=True,
+                )
 
         connection = sqlite3.connect(common.db1, timeout=5)
         connection.row_factory = sqlite3.Row
