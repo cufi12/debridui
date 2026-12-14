@@ -7,6 +7,7 @@ import services
 import threading
 import time
 import sqlite3
+import json
 import os
 from urllib.parse import urlsplit, parse_qsl
 import api
@@ -826,6 +827,50 @@ async def _periodic_catalog_refresh():
 _periodic_refresh_task = None
 
 
+def _sync_live_categories_from_channels():
+    """Create Xtream category rows from the actual channel groups and align stream IDs."""
+    categories = sqlite3.connect(common.db0, timeout=10)
+    channels = sqlite3.connect(common.db1, timeout=10)
+    try:
+        groups = channels.execute(
+            "SELECT DISTINCT TRIM(grp) FROM channel "
+            "WHERE hls IS NOT NULL AND hls != '' AND grp IS NOT NULL AND TRIM(grp) != '' "
+            "ORDER BY TRIM(grp)"
+        ).fetchall()
+        mapped = 0
+        for (group_name,) in groups:
+            row = categories.execute(
+                "SELECT category_id FROM categories WHERE media_type='live' AND category_name=? "
+                "ORDER BY category_id LIMIT 1",
+                (group_name,),
+            ).fetchone()
+            if row:
+                category_id = int(row[0])
+            else:
+                cursor = categories.execute(
+                    "INSERT INTO categories (media_type, category_name, lid, custom) "
+                    "VALUES ('live', ?, 0, '0')",
+                    (group_name,),
+                )
+                category_id = int(cursor.lastrowid)
+            channels.execute(
+                "UPDATE channel SET cid=? WHERE grp=? AND hls IS NOT NULL AND hls != ''",
+                (json.dumps([category_id]), group_name),
+            )
+            mapped += channels.execute(
+                "SELECT changes()"
+            ).fetchone()[0]
+        categories.commit()
+        channels.commit()
+        category_count = categories.execute(
+            "SELECT COUNT(*) FROM categories WHERE media_type='live'"
+        ).fetchone()[0]
+        return len(groups), int(category_count), int(mapped)
+    finally:
+        channels.close()
+        categories.close()
+
+
 @app.on_event("startup")
 async def _restore_empty_channel_catalog():
     global _periodic_refresh_task
@@ -846,6 +891,18 @@ async def _restore_empty_channel_catalog():
         return
     if count:
         global _catalog_ready
+        try:
+            group_count, category_count, mapped_count = _sync_live_categories_from_channels()
+            print(
+                f"[vxparser] Rebuilt live category index groups={group_count} "
+                f"categories={category_count} mapped_channels={mapped_count}",
+                flush=True,
+            )
+        except Exception as exc:
+            print(
+                f"[vxparser] Live category index rebuild failed: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
         _catalog_ready = True
         print(f"[vxparser] Live channel catalog already contains {count} HLS channels; endpoints unlocked", flush=True)
         # Do not resume the live audit on the FastAPI event loop during startup.
