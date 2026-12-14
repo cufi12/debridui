@@ -83,16 +83,68 @@ def _set_refresh_result(run_id, status, error=None):
         _refresh_runs.pop(next(iter(_refresh_runs)))
 
 
+def _channel_counts_snapshot():
+    """Return aggregate DB-fill progress only; never read or log stream URLs."""
+    connection = None
+    try:
+        connection = sqlite3.connect(common.db1, timeout=1)
+        total = connection.execute("SELECT COUNT(*) FROM channel").fetchone()[0]
+        hls = connection.execute(
+            "SELECT COUNT(*) FROM channel WHERE hls IS NOT NULL AND hls != ''"
+        ).fetchone()[0]
+        legacy = connection.execute(
+            "SELECT COUNT(*) FROM channel WHERE url IS NOT NULL AND url != ''"
+        ).fetchone()[0]
+        return f"rows={total} hls={hls} legacy={legacy}"
+    except Exception as exc:
+        return f"db_snapshot={type(exc).__name__}"
+    finally:
+        if connection is not None:
+            connection.close()
+
+
 async def _wait_for_process(process, label, deadline):
-    """Wait within the shared refresh budget, then stop an overdue child process."""
-    await asyncio.to_thread(process.join, max(0, deadline - time.monotonic()))
+    """Wait within the shared refresh budget and emit periodic child-process progress."""
+    started = time.monotonic()
+    last_heartbeat = 0
+    print(
+        f"[vxparser] Refresh stage started stage={label} pid={process.pid} "
+        f"remaining_seconds={max(0, int(deadline - started))}",
+        flush=True,
+    )
+    while process.is_alive():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        await asyncio.to_thread(process.join, min(10, remaining))
+        elapsed = int(time.monotonic() - started)
+        if process.is_alive() and elapsed - last_heartbeat >= 30:
+            last_heartbeat = elapsed
+            print(
+                f"[vxparser] Refresh stage still running stage={label} "
+                f"elapsed_seconds={elapsed} pid={process.pid} "
+                f"{_channel_counts_snapshot()}",
+                flush=True,
+            )
     if process.is_alive():
+        print(
+            f"[vxparser] Refresh stage timeout stage={label} "
+            f"elapsed_seconds={int(time.monotonic() - started)} pid={process.pid}; terminating",
+            flush=True,
+        )
         process.terminate()
         await asyncio.to_thread(process.join, 10)
         if process.is_alive():
+            print(f"[vxparser] Refresh stage requires kill stage={label} pid={process.pid}", flush=True)
             process.kill()
             await asyncio.to_thread(process.join, 5)
         raise TimeoutError(f"VxParser {label} exceeded the 20-minute total refresh limit")
+    print(
+        f"[vxparser] Refresh stage exited stage={label} "
+        f"elapsed_seconds={int(time.monotonic() - started)} exitcode={process.exitcode} "
+        f"{_channel_counts_snapshot()}",
+        flush=True,
+    )
     if process.exitcode != 0:
         raise RuntimeError(f"VxParser {label} exited with code {process.exitcode}")
 
@@ -116,6 +168,7 @@ async def _run_refresh_pipeline(run_id):
         # Process creation stays on the FastAPI event-loop thread; only joins
         # run in a helper thread, avoiding multiprocessing fork-from-thread hazards.
         deadline = time.monotonic() + 20 * 60
+        print("[vxparser] Refresh stage dispatch stage=database_fill", flush=True)
         services.handler("db_start")
         db_process = services.proc.get("db_p")
         if db_process is None:
@@ -150,6 +203,11 @@ async def _run_refresh_pipeline(run_id):
 
         # sky_m3u8 reads and updates the same channel SQLite database as
         # sky_dbfill, so it must only start after the DB fill has completed.
+        print(
+            f"[vxparser] Refresh stage dispatch stage=playlist_generation "
+            f"{_channel_counts_snapshot()}",
+            flush=True,
+        )
         services.handler("m3u8_start")
         playlist_process = services.proc.get("m3u8_p")
         if playlist_process is None:
