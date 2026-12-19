@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "artifactType": "nuvio-german-providers-monitoring-attempt",
+  "recordedAt": "2026-12-19T10:24:46+01:00",
+  "status": "incomplete-upstream-complete-target-files",
+  "previousValidSnapshot": "tracking/nuvio-german-providers/latest-source.json",
+  "previousValidSnapshotSha": "02b59def37c1c72ea3f005f2e9354bbd3afb56b2",
+  "upstream": {
+    "publishedManifestUrl": "https://invalidpandaa.github.io/nuvio-german-providers/manifest.json",
+    "publishedManifestStatus": "unavailable",
+    "error": "GitHub Pages URL could not be opened. GitHub repository file fetch for InvalidPandaa/nuvio-german-providers manifest.json returned 404. Search indexing surfaced the public repository page, but did not provide file bytes.",
+    "repositoryPage": "https://github.com/InvalidPandaa/nuvio-german-providers",
+    "providerFilesFetched": 0,
+    "expectedFromLastSnapshot": 20,
+    "hashesRecomputed": false,
+    "changes": "unknown",
+    "baselineReplaced": false
+  },
+  "targetProject": {
+    "repository": "cufi12/debridui",
+    "branch": "main",
+    "filesFetched": [
+      {
+        "path": "src/lib/plugins/provider-runtime.ts",
+        "blobSha": "10e5a552315df6854f1c56b27b70f62cc2d816a1"
+      },
+      {
+        "path": "src/lib/plugins/provider-adapter.ts",
+        "blobSha": "fc41af56ab0fcc3fcb716ad072897a11e5152947"
+      },
+      {
+        "path": "src/features/plugins/actions/repositories.ts",
+        "blobSha": "1708c7f7605f694d4c053d5207d1cd872156b82e"
+      },
+      {
+        "path": "src/features/plugins/actions/provider-streams.ts",
+        "blobSha": "b1b0a4c8cde826305358d2edb5e106aaa0557fc7"
+      }
+    ],
+    "comparison": "All four provider-related file blob SHAs match the previous 2026-12-12 attempt.",
+    "finding": "The production provider-streams action still selects up to 32 enabled provider modules; the repository adapter helper independently caps its own selection at 20. The runtime retains its network, request, response-size, timeout and QuickJS controls.",
+    "runtimeControlsObserved": {
+      "maxRedirects": 10,
+      "maxRequests": 24,
+      "maxResponseBytes": 1500000,
+      "maxTotalResponseBytes": 6000000,
+      "fetchTimeoutMs": 10000,
+      "providerTimeoutMs": 28000,
+      "quickJsIsolation": true,
+      "dnsPublicIpv4Pinning": true
+    },
+    "changedProviders": [],
+    "changedHosts": [],
+    "changedUrlPatterns": []
+  },
+  "correction": {
+    "existingPullRequest": "https://github.com/cufi12/debridui/pull/87",
+    "branch": "fix/provider-runtime-limit-20",
+    "lastRecordedHeadCommit": "a69e1c9eeb7474c2f3c691bc329dc4d23a7ec077",
+    "mainStillShows32ProviderSelection": true,
+    "currentPrState": "not independently verified in this run",
+    "noNewPrCreated": true
+  },
+  "tests": {
+    "localProjectTests": "not run; no checkout/runtime execution environment available",
+    "providerRuntimeSmoke": "not run",
+    "liveProviderPlayback": "not run",
+    "CI": "not rechecked"
+  },
+  "safety": {
+    "providerFilesTreatedAsUntrustedData": true,
+    "providerCodeExecuted": false,
+    "secretsAccessedOrStored": false,
+    "securityControlsChanged": false
+  },
+  "conclusion": "Upstream source and deployed manifest remain unverified; preserve prior complete source snapshot. The four inspected provider-related files in target main match the previous attempt. Existing PR #87 remains the tracked proposed fix; its current state and checks were not verified."
+}
